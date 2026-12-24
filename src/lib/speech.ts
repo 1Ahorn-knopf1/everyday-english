@@ -22,6 +22,8 @@ export interface ListenOpts {
   silenceMs?: number;
   /** Keep the mic open this long waiting for speech before giving up. */
   maxWaitMs?: number;
+  /** Keep listening through pauses until stop() is called (no automatic end). */
+  manual?: boolean;
 }
 
 export interface Listening { done: Promise<string[]>; stop(): void; cancel(): void }
@@ -30,19 +32,19 @@ export interface Listening { done: Promise<string[]>; stop(): void; cancel(): vo
 export function listen(o: ListenOpts = {}): Listening {
   if (!Ctor) return { done: Promise.reject(new MicError('unsupported')), stop() {}, cancel() {} };
   let rec: SR | null = null, finished = false, cancelled = false, stopping = false;
-  let finals: string[] = [], lastAlts: string[] = [], interim = '';
+  let finals: string[] = [], lastAlts: string[] = [], interim = '', prior = '';
   let silence: ReturnType<typeof setTimeout> | undefined;
   const started = Date.now();
   let resolve!: (v: string[]) => void, reject!: (e: Error) => void;
   const done = new Promise<string[]>((res, rej) => { resolve = res; reject = rej; });
-  const text = () => (finals.join(' ') + ' ' + interim).replace(/\s+/g, ' ').trim();
+  const text = () => (prior + ' ' + finals.join(' ') + ' ' + interim).replace(/\s+/g, ' ').trim();
   const finish = () => {
     if (finished) return; finished = true; clearTimeout(silence);
     try { rec?.abort(); } catch { /* ignore */ }
     if (cancelled) return resolve([]);
     const t = text();
     if (!t) return resolve([]);
-    const head = finals.slice(0, -1).join(' ');
+    const head = (prior + ' ' + finals.slice(0, -1).join(' ')).trim();
     const alts = lastAlts.length && !interim ? lastAlts.map(a => (head + ' ' + a).trim()) : [t];
     resolve([t, ...alts.filter(a => a !== t)]);
   };
@@ -63,7 +65,7 @@ export function listen(o: ListenOpts = {}): Listening {
       finals = f; interim = it.trim();
       o.onPartial?.(text());
       clearTimeout(silence);
-      silence = setTimeout(() => { stopping = true; finish(); }, o.silenceMs ?? 1500);
+      if (!o.manual) silence = setTimeout(() => { stopping = true; finish(); }, o.silenceMs ?? 1500);
     };
     rec.onerror = e => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { finished = true; reject(new MicError('not_allowed')); }
@@ -71,10 +73,14 @@ export function listen(o: ListenOpts = {}): Listening {
     };
     rec.onend = () => {
       if (finished) return;
-      if (stopping || text() || cancelled) return finish();
-      // Chrome ends sessions on its own after a quiet spell; keep waiting until maxWaitMs.
-      if (Date.now() - started < (o.maxWaitMs ?? 30000)) { try { begin(); } catch { finish(); } }
-      else finish();
+      if (stopping || cancelled) return finish();
+      // Chrome (especially on Android) ends a session by itself after a short pause.
+      // Keep what was said and start a new session, so a pause mid-answer doesn't end the turn.
+      const said = text();
+      if (said || o.manual || Date.now() - started < (o.maxWaitMs ?? 30000)) {
+        prior = said; finals = []; interim = ''; lastAlts = [];
+        try { begin(); } catch { finish(); }
+      } else finish();
     };
     rec.start();
   };

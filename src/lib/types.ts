@@ -36,6 +36,7 @@ export interface AppState {
   ja: 'auto' | 'always' | 'off';
   rate: 'slow' | 'normal' | 'fast';
   hands: boolean;
+  talkSend: 'button' | 'auto';
   shadow: boolean;
   est: string;
   gin: Record<number, Card>;

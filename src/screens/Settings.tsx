@@ -119,6 +119,7 @@ export default function Settings() {
       <div className="sec"><h3>会話</h3>
         <p className="sub">日本語訳</p><Chips opts={[['auto', '入門・A1だけ'], ['always', 'いつも'], ['off', '出さない']]} cur={S.ja} set={v => update(s => { s.ja = v; })} />
         <p className="sub">話す速さ</p><Chips opts={[['slow', 'ゆっくり'], ['normal', 'ふつう'], ['fast', '速め']]} cur={S.rate} set={v => update(s => { s.rate = v; })} />
+        <p className="sub">話し終わったら</p><Chips opts={[['button', '「送信」を押すまで待つ'], ['auto', '3秒黙ったら自動で送る']]} cur={S.talkSend} set={v => update(s => { s.talkSend = v; })} />
         <Toggle label="サムが話し終わったら自動でマイクをオン" on={S.hands} onClick={() => update(s => { s.hands = !s.hands; })} />
         <p className="mute small">サムの声はアメリカ英語です（スマホに入っている英語の音声を使います）。</p>
       </div>

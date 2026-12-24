@@ -26,6 +26,7 @@ export default function Talk() {
   const L = useRef<Listening | null>(null);
   const pausedRef = useRef(false);
   const scRef = useRef<Scenario | null>(null);
+  const sendNow = useRef<string | null>(null);   // set when the learner presses 送信 while the mic is on
   const bottom = () => requestAnimationFrame(() => scrollTo(0, document.body.scrollHeight));
   const setAll = (ls: Line[]) => { linesRef.current = ls; setLines(ls); };
 
@@ -39,14 +40,23 @@ export default function Talk() {
   /** Listen for the learner's turn, then send it. */
   const turn = async (lang: 'en-US' | 'ja-JP' = 'en-US', help = false) => {
     const me = ++run.current;
+    const manual = getS().talkSend !== 'auto';
     stopSpeaking();
-    setPhase('listening'); setLive(''); bottom();
-    const l = listen({ lang, silenceMs: 1500, maxWaitMs: 20000, onPartial: setLive });
+    sendNow.current = null;
+    setPhase('listening'); setLive(''); if (manual) setText(''); bottom();
+    const l = listen({ lang, manual, silenceMs: 3000, maxWaitMs: 30000, onPartial: t => { setLive(t); if (manual) setText(t); } });
     L.current = l;
     try {
       const alts = await l.done;
       if (me !== run.current) return;
       setLive('');
+      if (manual) {
+        // Only the 送信 button sends; stopping the mic just leaves the words in the box.
+        const typed = sendNow.current as string | null; sendNow.current = null;
+        if (typed !== null) { const v = typed.trim() || alts[0] || ''; setText(''); if (v || help) { void send(v, help); return; } }
+        else if (alts[0]) setText(alts[0]);
+        setPhase('idle'); return;
+      }
       if (!alts.length) { setPhase('idle'); return; }
       void send(alts[0], help);
     } catch (e) {
@@ -110,12 +120,13 @@ export default function Talk() {
   const end = () => { run.current++; L.current?.cancel(); stopSpeaking(); scRef.current = null; setSc(null); setAll([]); setPhase('idle'); scrollTo(0, 0); };
 
   const micTap = () => {
-    if (phase === 'listening') { setPaused(true); pausedRef.current = true; L.current?.stop(); return; }
+    if (phase === 'listening') { setPaused(true); pausedRef.current = true; sendNow.current = null; L.current?.stop(); return; }
     setPaused(false); pausedRef.current = false;
     void turn();
   };
   const help = () => {
     if (phase === 'thinking') return;
+    if (phase === 'listening') { sendNow.current = text; L.current?.stop(); return; }
     if (text.trim()) { const v = text; setText(''); void send(v, true); return; }
     // Speak Japanese for one turn.
     void turn('ja-JP', true);
@@ -141,7 +152,7 @@ export default function Talk() {
 
   const easy = S.ja === 'always' || (S.ja !== 'off' && S.lv <= 1), noja = S.ja === 'off';
   const last = lines[lines.length - 1];
-  const status = phase === 'thinking' ? ['wait', 'サムが返事をしています…'] : phase === 'speaking' ? ['sam', 'サムが話しています'] : phase === 'listening' ? ['you', 'あなたの番です。英語で話してください'] : ['tap', paused ? 'マイクはオフです。タップすると再開します' : 'マイクをタップして話す'];
+  const status = phase === 'thinking' ? ['wait', 'サムが返事をしています…'] : phase === 'speaking' ? ['sam', 'サムが話しています'] : phase === 'listening' ? ['you', S.talkSend !== 'auto' ? 'あなたの番です。話し終わったら「送信」を押してください' : 'あなたの番です。英語で話してください（3秒黙ると送ります）'] : ['tap', paused ? 'マイクはオフです。タップすると再開します' : 'マイクをタップして話す'];
   return (
     <>
       <div className="qhead"><div style={{ flex: 1 }}><b>{sc.n}</b><br /><span className="mute small">サム：{sc.samJ}／{sc.meJ}</span></div><button className="link" onClick={end}>場面を変える</button></div>
@@ -169,14 +180,19 @@ export default function Talk() {
           ? <div className="hints"><span className="mute small">答え方の例（タップで入力）</span>{last.hints.map(h => <button key={h} className="chip" onClick={() => setText(h)}>{h}</button>)}</div>
           : <button className="link" onClick={() => setShowHints(true)}>ヒントを見る</button>
       ) : null}
-      <p className={'turn t-' + status[0]} role="status">{status[1]}{phase === 'listening' && live ? `：${live}` : ''}</p>
-      <form className="chatf" onSubmit={e => { e.preventDefault(); if (phase !== 'thinking' && text.trim()) { const v = text; setText(''); run.current++; L.current?.cancel(); void send(v); } }}>
+      <p className={'turn t-' + status[0]} role="status">{status[1]}{phase === 'listening' && live && S.talkSend === 'auto' ? `：${live}` : ''}</p>
+      <form className="chatf" onSubmit={e => {
+        e.preventDefault();
+        if (phase === 'thinking') return;
+        if (phase === 'listening' && S.talkSend !== 'auto') { sendNow.current = text; L.current?.stop(); return; }
+        if (text.trim()) { const v = text; setText(''); run.current++; L.current?.cancel(); void send(v); }
+      }}>
         <button type="button" className="chelp" onClick={help} disabled={phase === 'thinking'}>日本語で<br />ヘルプ</button>
         <button type="button" className={'mic sm' + (phase === 'listening' ? ' rec' : '')} onClick={micTap} disabled={!canListen || phase === 'thinking'} aria-label={phase === 'listening' ? 'マイクを止める' : '話す'}>{phase === 'listening' ? <StopIcon /> : <MicIcon />}</button>
         <input value={text} onChange={e => setText(e.target.value)} lang="en" autoComplete="off" autoCapitalize="off" placeholder="英語で入力" aria-label="英語で入力" />
-        <button className="send" disabled={phase === 'thinking'}>送信</button>
+        <button className="send" disabled={phase === 'thinking'} style={phase === 'listening' && S.talkSend !== 'auto' ? { background: 'var(--sun)', color: '#141a3a', border: '3px solid var(--edge)' } : undefined}>送信</button>
       </form>
-      <p className="mute small">「日本語でヘルプ」は、入力欄に日本語を書いてから押すか、そのまま押して日本語で話してください。</p>
+      <p className="mute small">{S.talkSend !== 'auto' ? '話した言葉は入力欄に入ります。途中で止まっても待っているので、言い終わったら「送信」を押してください（送る前に直すこともできます）。' : ''}「日本語でヘルプ」は、入力欄に日本語を書いてから押すか、そのまま押して日本語で話し、もう一度「日本語でヘルプ」を押すと送ります。</p>
     </>
   );
 }
