@@ -1,0 +1,122 @@
+/** Browser speech: recognition (microphone → text) and synthesis (American English voice). */
+import { hasJapanese } from './util';
+
+type SR = {
+  lang: string; continuous: boolean; interimResults: boolean; maxAlternatives: number;
+  start(): void; stop(): void; abort(): void;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string; confidence: number }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null; onstart: (() => void) | null;
+};
+const W = window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR };
+const Ctor = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+export const canListen = !!Ctor;
+export const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+export class MicError extends Error { constructor(public code: string) { super(code); } }
+
+export interface ListenOpts {
+  lang?: string;
+  /** Live text while speaking. */
+  onPartial?: (text: string) => void;
+  /** Finish the turn after this much silence once something was said. */
+  silenceMs?: number;
+  /** Keep the mic open this long waiting for speech before giving up. */
+  maxWaitMs?: number;
+}
+
+export interface Listening { done: Promise<string[]>; stop(): void; cancel(): void }
+
+/** Listen for one turn. Resolves with the heard text and the recognizer's alternatives (best first), or [] if nothing was said. */
+export function listen(o: ListenOpts = {}): Listening {
+  if (!Ctor) return { done: Promise.reject(new MicError('unsupported')), stop() {}, cancel() {} };
+  let rec: SR | null = null, finished = false, cancelled = false, stopping = false;
+  let finals: string[] = [], lastAlts: string[] = [], interim = '';
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const started = Date.now();
+  let resolve!: (v: string[]) => void, reject!: (e: Error) => void;
+  const done = new Promise<string[]>((res, rej) => { resolve = res; reject = rej; });
+  const text = () => (finals.join(' ') + ' ' + interim).replace(/\s+/g, ' ').trim();
+  const finish = () => {
+    if (finished) return; finished = true; clearTimeout(silence);
+    try { rec?.abort(); } catch { /* ignore */ }
+    if (cancelled) return resolve([]);
+    const t = text();
+    if (!t) return resolve([]);
+    const head = finals.slice(0, -1).join(' ');
+    const alts = lastAlts.length && !interim ? lastAlts.map(a => (head + ' ' + a).trim()) : [t];
+    resolve([t, ...alts.filter(a => a !== t)]);
+  };
+  const begin = () => {
+    rec = new Ctor!();
+    rec.lang = o.lang ?? 'en-US';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 5;
+    rec.onresult = e => {
+      // Rebuild from the whole result list each time: avoids the duplicated results some Android builds send.
+      const f: string[] = []; let it = '';
+      for (let i = 0; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) { f.push(r[0].transcript.trim()); lastAlts = Array.from({ length: r.length }, (_, k) => r[k].transcript.trim()); }
+        else it += r[0].transcript;
+      }
+      finals = f; interim = it.trim();
+      o.onPartial?.(text());
+      clearTimeout(silence);
+      silence = setTimeout(() => { stopping = true; finish(); }, o.silenceMs ?? 1500);
+    };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { finished = true; reject(new MicError('not_allowed')); }
+      else if (e.error === 'audio-capture') { finished = true; reject(new MicError('no_mic')); }
+    };
+    rec.onend = () => {
+      if (finished) return;
+      if (stopping || text() || cancelled) return finish();
+      // Chrome ends sessions on its own after a quiet spell; keep waiting until maxWaitMs.
+      if (Date.now() - started < (o.maxWaitMs ?? 30000)) { try { begin(); } catch { finish(); } }
+      else finish();
+    };
+    rec.start();
+  };
+  try { begin(); } catch (e) { reject(e as Error); }
+  return {
+    done,
+    stop() { stopping = true; finish(); },
+    cancel() { cancelled = true; finish(); }
+  };
+}
+
+let voices: SpeechSynthesisVoice[] = [];
+const loadVoices = () => { voices = canSpeak ? speechSynthesis.getVoices() : []; };
+if (canSpeak) { loadVoices(); speechSynthesis.addEventListener?.('voiceschanged', loadVoices); }
+const pickVoice = (lang: 'en' | 'ja') => {
+  if (lang === 'ja') return voices.find(v => /^ja/i.test(v.lang));
+  return voices.find(v => /^en[-_]US/i.test(v.lang) && /google/i.test(v.name)) ?? voices.find(v => /^en[-_]US/i.test(v.lang)) ?? voices.find(v => /^en/i.test(v.lang));
+};
+
+let speakToken = 0;
+export function stopSpeaking() { speakToken++; if (canSpeak) speechSynthesis.cancel(); }
+
+function speakOne(text: string, lang: 'en' | 'ja', rate: number, token: number): Promise<void> {
+  return new Promise(res => {
+    if (!canSpeak || token !== speakToken) return res();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang === 'ja' ? 'ja-JP' : 'en-US';
+    const v = pickVoice(lang); if (v) u.voice = v;
+    u.rate = rate;
+    const lim = setTimeout(res, Math.max(4000, text.length * 160 / rate));
+    u.onend = u.onerror = () => { clearTimeout(lim); res(); };
+    speechSynthesis.speak(u);
+  });
+}
+
+/** Speak English (American voice); Japanese sentences in the text are read with a Japanese voice. */
+export async function speak(text: string, rate = 1): Promise<void> {
+  stopSpeaking();
+  const token = speakToken;
+  const parts = hasJapanese(text) ? text.split(/(?<=[。！？!?.])\s*/).filter(Boolean) : [text];
+  for (const p of parts) {
+    if (token !== speakToken) return;
+    await speakOne(p, hasJapanese(p) ? 'ja' : 'en', rate, token);
+  }
+}

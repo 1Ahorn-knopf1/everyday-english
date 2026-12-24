@@ -1,0 +1,75 @@
+import { describe, it, expect } from 'vitest';
+import { align, norm, judge, diag, isEcho } from '../lib/score';
+import { cleanChunks, mergeItems } from '../lib/gin';
+import { addDays, nextCard } from '../lib/util';
+import { parseOut, estToLv } from '../lib/chat';
+
+describe('pronunciation scoring', () => {
+  it('normalizes words and digits', () => {
+    expect(norm("Turn RIGHT, at 3!")).toEqual(['turn', 'right', 'at', 'three']);
+  });
+  it('marks a substituted word with what was heard', () => {
+    const al = align(norm('turn right at the red light'), norm('turn light at the bread light'));
+    expect(al.filter(x => !x.ok).map(x => [x.w, x.h])).toEqual([['right', 'light'], ['red', 'bread']]);
+  });
+  it('uses the best recognizer alternative', () => {
+    const j = judge('I feel fine', ['I feel find', 'I feel fine']);
+    expect(j.score).toBe(100);
+    expect(j.heard).toBe('I feel fine');
+  });
+  it('diagnoses typical sounds', () => {
+    expect(diag('right', 'light')).toBe('R');
+    expect(diag('think', 'sink')).toBe('TH');
+    expect(diag('very', 'berry')).toBe('V');
+    expect(diag('cold', 'coal')).toBe('OTHER');
+    expect(diag('want')).toBe('MISS');
+  });
+  it('detects the mic hearing Sam', () => {
+    expect(isEcho('for here or to go', 'Sure thing! For here or to go?')).toBe(true);
+    expect(isEcho('to go please', 'Sure thing! For here or to go?')).toBe(false);
+  });
+});
+
+describe('spaced repetition', () => {
+  it('moves up a box when right and back to tomorrow when wrong', () => {
+    expect(nextCard(undefined, true, '2026-12-24')).toEqual({ b: 1, d: '2026-12-25' });
+    expect(nextCard({ b: 2 }, true, '2026-12-24')).toEqual({ b: 3, d: '2026-12-31' });
+    expect(nextCard({ b: 4 }, false, '2026-12-24')).toEqual({ b: 0, d: '2026-12-25' });
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+  });
+});
+
+describe('銀フレ import', () => {
+  const sample = `Some title - YouTube
+https://www.youtube.com/watch?v=x
+
+Transcript:
+(00:04) Begin. Begin now. Begin now. Work. I work at a school. I work at a school. Company. A new company. A new company.
+(01:10) Last. >> The event will last three days. The event will last three days. [music] Need >> I need some help.`;
+  it('cleans timestamps and noise into chunks', () => {
+    const c = cleanChunks(sample, 6);
+    expect(c.length).toBe(1);
+    expect(c[0]).not.toMatch(/\(00:04\)|>>|\[music\]|youtube/i);
+    expect(c[0]).toMatch(/^Begin\./);
+  });
+  it('merges overlapping chunks without duplicates and numbers them', () => {
+    const items = mergeItems([
+      [{ w: 'begin', p: 'Begin now.', wj: '始める', pj: '今始めて' }, { w: 'work', p: 'I work at a school.', wj: '働く', pj: '' }],
+      [{ w: 'work', p: 'I work at a school', wj: '働く', pj: '' }, { w: 'fair', p: 'Hold a book fair.' }, { w: 'fair', p: 'Fair increases.' }, { w: 5 } as never]
+    ]);
+    expect(items.map(x => [x.n, x.w])).toEqual([[1, 'begin'], [2, 'work'], [3, 'fair'], [4, 'fair']]);
+  });
+});
+
+describe('conversation output', () => {
+  it('splits the spoken line from the feedback', () => {
+    const { reply, meta } = parseOut('Sure thing! For here or to go?\n###\n```json\n{"heard":"ok","native":"Can I get a small coffee?","level":"A2"}\n```');
+    expect(reply).toBe('Sure thing! For here or to go?');
+    expect(meta.native).toBe('Can I get a small coffee?');
+    expect(estToLv(meta.level!)).toBe(2);
+  });
+  it('keeps the partial line while the feedback is still streaming', () => {
+    expect(parseOut('Hey there! What can I').reply).toBe('Hey there! What can I');
+    expect(parseOut('Hi!\n###\n{"heard":"o').meta).toEqual({});
+  });
+});

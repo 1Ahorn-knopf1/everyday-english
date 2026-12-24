@@ -1,0 +1,134 @@
+/**
+ * AI provider: Google Gemini (free tier with an AI Studio key, no billing) or Anthropic Claude (paid, optional).
+ * Keys stay on this device only; requests go straight from the browser to the provider.
+ */
+export interface Msg { role: 'user' | 'assistant'; content: string }
+export type Provider = 'gemini' | 'anthropic';
+
+export class AIError extends Error {
+  constructor(public code: 'no_key' | 'auth' | 'rate' | 'network' | 'other', message: string) { super(message); }
+}
+
+export interface AIConfig { provider: Provider; key: string; model: string }
+interface Opts { system?: string; maxTokens?: number; json?: boolean; onText?: (text: string) => void; signal?: AbortSignal }
+
+export const DEFAULT_MODEL: Record<Provider, string> = { gemini: 'gemini-flash-latest', anthropic: 'claude-haiku-5-5' };
+
+function rateMsg(provider: Provider) {
+  return provider === 'gemini' ? '無料枠の回数の上限に達しました。少し待つか、明日また使えます' : '混み合っています。少し待ってからもう一度どうぞ';
+}
+
+async function post(url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal) {
+  try {
+    return await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e;
+    throw new AIError('network', '通信できませんでした');
+  }
+}
+
+/** Read a server-sent-events body and call onEvent with each JSON data payload. */
+async function readSSE(res: Response, onEvent: (data: unknown) => void) {
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let i: number;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      const data = block.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+      if (data && data !== '[DONE]') { try { onEvent(JSON.parse(data)); } catch (e) { if (e instanceof AIError) throw e; } }
+    }
+  }
+}
+
+async function askGemini(cfg: AIConfig, messages: Msg[], o: Opts): Promise<string> {
+  const stream = !!o.onText;
+  const model = cfg.model || DEFAULT_MODEL.gemini;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
+  const body = {
+    contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    ...(o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}),
+    generationConfig: { maxOutputTokens: o.maxTokens ?? 1024, ...(o.json ? { responseMimeType: 'application/json' } : {}) }
+  };
+  const res = await post(url, { 'x-goog-api-key': cfg.key }, body, o.signal);
+  if (!res.ok) {
+    const t = await res.text();
+    if (res.status === 400 && /API key/i.test(t)) throw new AIError('auth', 'Gemini APIキーが正しくありません');
+    if (res.status === 401 || res.status === 403) throw new AIError('auth', 'Gemini APIキーが使えない状態です');
+    if (res.status === 429) throw new AIError('rate', rateMsg('gemini'));
+    if (res.status === 404) throw new AIError('other', `モデル「${model}」が見つかりません。設定でモデルを選び直してください`);
+    throw new AIError('other', `エラー ${res.status}: ${t.slice(0, 200)}`);
+  }
+  type G = { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  const textOf = (j: G) => (j.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
+  if (!stream) return textOf(await res.json() as G);
+  let text = '';
+  await readSSE(res, d => { text += textOf(d as G); o.onText!(text); });
+  return text;
+}
+
+async function askAnthropic(cfg: AIConfig, messages: Msg[], o: Opts): Promise<string> {
+  const stream = !!o.onText;
+  const res = await post('https://api.anthropic.com/v1/messages', {
+    'x-api-key': cfg.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'
+  }, { model: cfg.model || DEFAULT_MODEL.anthropic, max_tokens: o.maxTokens ?? 1024, ...(o.system ? { system: o.system } : {}), messages, stream }, o.signal);
+  if (!res.ok) {
+    const t = await res.text();
+    if (res.status === 401 || res.status === 403) throw new AIError('auth', 'Anthropic APIキーが正しくありません');
+    if (res.status === 429 || res.status === 529) throw new AIError('rate', rateMsg('anthropic'));
+    throw new AIError('other', `エラー ${res.status}: ${t.slice(0, 200)}`);
+  }
+  if (!stream) {
+    const j = await res.json() as { content: { type: string; text?: string }[] };
+    return j.content.filter(c => c.type === 'text').map(c => c.text).join('');
+  }
+  let text = '';
+  await readSSE(res, d => {
+    const ev = d as { type: string; delta?: { type: string; text?: string }; error?: { message: string } };
+    if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { text += ev.delta.text ?? ''; o.onText!(text); }
+    if (ev.type === 'error') throw new AIError('other', ev.error?.message ?? 'error');
+  });
+  return text;
+}
+
+/** Send a conversation; streams through onText when given. Returns the full text. */
+export async function ask(cfg: AIConfig, messages: Msg[], o: Opts = {}): Promise<string> {
+  if (!cfg.key) throw new AIError('no_key', '設定でAIのキーを入れてください');
+  return cfg.provider === 'gemini' ? askGemini(cfg, messages, o) : askAnthropic(cfg, messages, o);
+}
+
+/** Ask for JSON and parse the first object in the answer. */
+export async function askJson<T>(cfg: AIConfig, prompt: string, o: Opts = {}): Promise<T> {
+  const t = await ask(cfg, [{ role: 'user', content: prompt }], { ...o, json: true, maxTokens: o.maxTokens ?? 8000 });
+  const m = t.match(/\{[\s\S]*\}/);
+  if (!m) throw new AIError('other', 'AIの答えを読み取れませんでした');
+  return JSON.parse(m[0]) as T;
+}
+
+/** List the Gemini models this key can use for text (for the settings menu). */
+export async function listGeminiModels(key: string): Promise<string[]> {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+  if (!res.ok) throw new AIError(res.status === 400 || res.status === 403 ? 'auth' : 'other', 'モデルの一覧を取得できませんでした');
+  const j = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+  return (j.models ?? [])
+    .filter(m => m.supportedGenerationMethods?.includes('generateContent') && /gemini/i.test(m.name) && !/embed|image|tts|audio|live|vision/i.test(m.name))
+    .map(m => m.name.replace(/^models\//, ''));
+}
+
+/** Calls spaced out to stay under free-tier per-minute limits. */
+export async function throttled<T>(jobs: (() => Promise<T>)[], perMinute: number, onDone?: (n: number) => void): Promise<T[]> {
+  const out: T[] = [];
+  const gap = 60000 / Math.max(1, perMinute);
+  for (let i = 0; i < jobs.length; i++) {
+    const t0 = Date.now();
+    out.push(await jobs[i]());
+    onDone?.(i + 1);
+    const wait = gap - (Date.now() - t0);
+    if (i < jobs.length - 1 && wait > 0) await new Promise(r => setTimeout(r, wait));
+  }
+  return out;
+}
