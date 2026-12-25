@@ -11,36 +11,74 @@ const UNIT = 50;
 type Mode = 'card' | 'quiz' | 'ear';
 interface Session { mode: Mode; q: GinItem[]; i: number; ok: number; ng: number; retry: Set<number>; show: boolean; ans: number | null; opts: string[] }
 
+// Import progress survives the app being closed: each finished chunk is saved, and the next run continues from there.
+const PKEY = 'mainichi-eigo-gin-import';
+interface Progress { key: string; text: string; parts: (unknown[] | null)[] }
+const keyOf = (chunks: string[]) => `${chunks.length}:${chunks[0]?.slice(0, 80)}:${chunks[chunks.length - 1]?.slice(-80)}`;
+const loadProg = (): Progress | null => { try { return JSON.parse(localStorage.getItem(PKEY) ?? 'null') as Progress | null; } catch { return null; } };
+const saveProg = (p: Progress | null) => { try { if (p) localStorage.setItem(PKEY, JSON.stringify(p)); else localStorage.removeItem(PKEY); } catch { /* full */ } };
+
+type WakeLock = { release(): Promise<void> };
+async function keepAwake(): Promise<WakeLock | null> {
+  try { return await (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<WakeLock> } }).wakeLock?.request('screen') ?? null; } catch { return null; }
+}
+
 function Import() {
+  const saved = loadProg();
   const [busy, setBusy] = useState(false);
-  const [prog, setProg] = useState([0, 0]);
+  const [prog, setProg] = useState<[number, number]>(saved ? [saved.parts.filter(Boolean).length, saved.parts.length] : [0, 0]);
   const [err, setErr] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (saved && ta.current && !ta.current.value) ta.current.value = saved.text; }, []); // eslint-disable-line
+
   const run = async () => {
-    const txt = ta.current?.value ?? '';
+    const txt = (ta.current?.value ?? '').slice(0, 400000);
     if (txt.trim().length < 20) { toast('文字起こしを貼り付けてください'); return; }
-    const chunks = cleanChunks(txt.slice(0, 400000), 10);
+    // Bigger pieces = fewer AI calls (kinder to the free tier's daily limit).
+    const chunks = cleanChunks(txt, 18);
     if (!chunks.length) { setErr('フレーズが見つかりませんでした。文字起こしのテキストをそのまま貼り付けてください。'); return; }
-    setBusy(true); setErr(''); setProg([0, chunks.length]);
-    const perMin = getSecrets().provider === 'gemini' ? 8 : 30;
+    const key = keyOf(chunks);
+    let p = loadProg();
+    if (!p || p.key !== key) p = { key, text: txt, parts: chunks.map(() => null) };
+    saveProg(p);
+    setBusy(true); setErr('');
+    const lock = await keepAwake();
+    const gemini = getSecrets().provider === 'gemini';
+    // On Gemini, prefer the Lite model for this bulk job (higher free daily limit); fall back to the chosen model.
+    let cfg = gemini && !getSecrets().model ? { ...aiConfig(), model: 'gemini-flash-lite-latest' } : aiConfig();
+    let stopMsg = '';
+    const todo = p.parts.map((x, i) => x ? -1 : i).filter(i => i >= 0);
+    setProg([p.parts.length - todo.length, p.parts.length]);
     try {
-      const parts = await throttled(chunks.map(c => async () => {
+      await throttled(todo.map(i => async () => {
+        if (stopMsg) return;
         for (let t = 0; t < 3; t++) {
-          try { const r = await askJson<{ items: unknown[] }>(aiConfig(), chunkPrompt(c)); return (r.items ?? []) as never[]; }
-          catch (e) {
-            if (e instanceof AIError && e.code === 'auth') throw e;
-            await new Promise(r => setTimeout(r, e instanceof AIError && e.code === 'rate' ? 30000 : 3000));
+          try {
+            const r = await askJson<{ items: unknown[] }>(cfg, chunkPrompt(chunks[i]), { maxTokens: 8000 });
+            p!.parts[i] = Array.isArray(r.items) ? r.items : [];
+            saveProg(p);
+            setProg([p!.parts.filter(Boolean).length, p!.parts.length]);
+            return;
+          } catch (e) {
+            if (e instanceof AIError && e.code === 'other' && /見つかりません/.test(e.message) && cfg.model !== aiConfig().model) { cfg = aiConfig(); continue; }
+            if (e instanceof AIError && e.code === 'auth') { stopMsg = e.message; return; }
+            if (e instanceof AIError && e.code === 'rate' && t === 2) { stopMsg = e.message; return; }
+            await new Promise(res => setTimeout(res, e instanceof AIError && e.code === 'rate' ? 30000 : 3000));
           }
         }
-        return [];
-      }), perMin, n => setProg([n, chunks.length]));
-      const items = mergeItems(parts);
-      if (!items.length) setErr('フレーズを取り出せませんでした。もう一度お試しください。');
-      else { setGin(items); toast(items.length + 'フレーズを読み込みました'); }
-    } catch (e) { setErr(e instanceof AIError ? e.message : '読み込めませんでした'); }
+      }), gemini ? 6 : 30);
+    } finally { void lock?.release(); }
+    const done = p.parts.filter(Boolean).length;
+    if (done === p.parts.length) {
+      const items = mergeItems(p.parts as never[][]);
+      if (items.length) { saveProg(null); setGin(items); toast(items.length + 'フレーズを読み込みました'); setBusy(false); return; }
+      saveProg(null); setErr('フレーズを取り出せませんでした。もう一度お試しください。');
+    } else {
+      setErr(`${p.parts.length}回のうち${done}回分まで読み込めました（途中までの分は保存してあります）。${stopMsg ? stopMsg + '。' : ''}時間をおいてから「続きから読み込む」を押すと、残りだけ読み込みます。`);
+    }
     setBusy(false);
   };
-  const minutes = Math.ceil(prog[1] / (getSecrets().provider === 'gemini' ? 8 : 30));
+  const partial = !busy && prog[1] > 0 && prog[0] > 0 && prog[0] < prog[1];
   return (
     <>
       <div className="tcard" style={{ textAlign: 'start' }}>
@@ -49,12 +87,13 @@ function Import() {
       </div>
       {busy ? (
         <div className="sec"><b>読み込み中… {prog[0]} / {prog[1]}</b><div className="bar" style={{ marginTop: 8 }}><i style={{ width: (prog[1] ? (prog[0] / prog[1]) * 100 : 0) + '%' }} /></div>
-          <p className="mute small">無料枠の回数制限に合わせてゆっくり進めます（約{minutes}分）。この画面のままお待ちください。</p></div>
+          <p className="mute small">1〜2分かかります。できるだけこの画面のままお待ちください（画面は自動で消えないようにしています）。もし途中で止まっても、読み込んだ分は保存されるので、「続きから読み込む」で残りだけ読み込めます。</p></div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {partial && <p className="note"><b>前回の続きがあります（{prog[0]} / {prog[1]}）</b><br />下の「続きから読み込む」を押すと、残りだけ読み込みます。</p>}
           <textarea ref={ta} rows={8} style={{ width: '100%', border: '3px solid var(--edge)', borderRadius: 14, padding: 10, background: 'var(--bg)', color: 'var(--ink)', fontSize: 16 }} placeholder="ここに文字起こしを貼り付け" aria-label="銀フレの文字起こし" />
           <label className="mute small">またはテキストファイルを選ぶ <input type="file" accept=".txt,text/plain" onChange={async e => { const f = e.target.files?.[0]; if (f && ta.current) ta.current.value = (await f.text()).slice(0, 400000); }} /></label>
-          <button className="big" disabled={!hasAI()} onClick={run} style={{ margin: '4px 0' }}>読み込む</button>
+          <button className="big" disabled={!hasAI()} onClick={run} style={{ margin: '4px 0' }}>{partial ? '続きから読み込む' : '読み込む'}</button>
         </div>
       )}
       {err && <p className="note">{err}</p>}
