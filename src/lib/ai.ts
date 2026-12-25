@@ -58,7 +58,7 @@ async function askGemini(cfg: AIConfig, messages: Msg[], o: Opts): Promise<strin
   if (!res.ok) {
     const t = await res.text();
     if (res.status === 400 && /API key/i.test(t)) throw new AIError('auth', 'Gemini APIキーが正しくありません');
-    if (res.status === 401 || res.status === 403) throw new AIError('auth', 'Gemini APIキーが使えない状態です');
+    if (res.status === 401 || res.status === 403) throw new AIError('auth', 'Gemini APIキーが使えない状態です。AI Studioで新しいキーを作り直して、もう一度貼り付けてみてください');
     if (res.status === 429) throw new AIError('rate', rateMsg('gemini'));
     if (res.status === 404) throw new AIError('other', `モデル「${model}」が見つかりません。設定でモデルを選び直してください`);
     throw new AIError('other', `エラー ${res.status}: ${t.slice(0, 200)}`);

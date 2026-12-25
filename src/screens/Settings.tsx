@@ -25,7 +25,7 @@ function AISettings() {
       <Chips<Provider> opts={[['gemini', 'Gemini（無料枠）'], ['anthropic', 'Claude（有料）']]} cur={SEC.provider} set={v => { setSecrets({ provider: v, model: '' }); setModels([]); setMsg(''); }} />
       <label className="field">
         <span>{SEC.provider === 'gemini' ? 'Gemini APIキー' : 'Anthropic APIキー'}</span>
-        <input type="password" autoComplete="off" value={key} onChange={e => setSecrets(SEC.provider === 'gemini' ? { geminiKey: e.target.value.trim() } : { anthropicKey: e.target.value.trim() })} placeholder={SEC.provider === 'gemini' ? 'AIza…' : 'sk-ant-…'} />
+        <input type="password" autoComplete="off" value={key} onChange={e => setSecrets(SEC.provider === 'gemini' ? { geminiKey: e.target.value.trim() } : { anthropicKey: e.target.value.trim() })} placeholder={SEC.provider === 'gemini' ? 'AQ.… または AIza…' : 'sk-ant-…'} />
         <small>キーはこのスマホのブラウザの中だけに保存され、GitHubには送りません。</small>
       </label>
       <label className="field">
@@ -45,7 +45,7 @@ function AISettings() {
         <details><summary>無料のGemini APIキーの作り方</summary>
           <ol className="howto">
             <li>パソコンかスマホで <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio のAPIキーのページ</a> を開き、Googleアカウントでログインします。</li>
-            <li>「APIキーを作成」を押し、表示されたキー（AIzaで始まる文字）をコピーします。</li>
+            <li>「APIキーを作成」を押し、表示されたキー（「AQ.」か「AIza」で始まる文字。今は「AQ.」が普通です）をコピーします。</li>
             <li>上の欄に貼り付けて「確認する」を押します。</li>
           </ol>
           <p className="mute small">支払い情報を登録しなければ料金はかかりません。そのかわり1分・1日あたりの回数に上限があります。無料枠では、送った内容がGoogleのサービス改善に使われることがあるので、個人情報は話さないでください。</p>
