@@ -90,3 +90,14 @@ export function Toast() {
 }
 
 export const Card = ({ children, className = 'sec' }: { children: ReactNode; className?: string }) => <div className={className}>{children}</div>;
+
+/** Shown where AI is needed but no key is set in this browser. */
+export function NeedKey({ what }: { what: string }) {
+  return (
+    <div className="note">
+      <b>{what}にはAIのキーが必要です</b><br />
+      このブラウザにはまだキーが入っていません。キーは入れたブラウザの中だけに保存されるので、シークレットウィンドウや別のブラウザで開くと、もう一度入れる必要があります。
+      <div className="btnrow"><a className="btn pri" href="#settings" onClick={() => { try { sessionStorage.setItem('go-ai', '1'); } catch { /* ignore */ } }} style={{ textDecoration: 'none' }}>設定を開いてキーを入れる</a></div>
+    </div>
+  );
+}

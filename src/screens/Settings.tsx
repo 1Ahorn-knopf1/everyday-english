@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LEVELS } from '../data/content';
 import { Chips, Toggle, toast } from '../components/ui';
 import { useStore, update, setSecrets, pullAll, sync, aiConfig } from '../lib/store';
@@ -20,7 +20,7 @@ function AISettings() {
     } catch (e) { setMsg(e instanceof AIError ? e.message : '確認できませんでした'); }
   };
   return (
-    <div className="sec">
+    <div className="sec" id="ai">
       <h3>AI（会話・発音アドバイス・銀フレ読み込み）</h3>
       <Chips<Provider> opts={[['gemini', 'Gemini（無料枠）'], ['anthropic', 'Claude（有料）']]} cur={SEC.provider} set={v => { setSecrets({ provider: v, model: '' }); setModels([]); setMsg(''); }} />
       <label className="field">
@@ -93,6 +93,9 @@ function SyncSettings() {
 
 export default function Settings() {
   const { S } = useStore();
+  useEffect(() => {
+    if (sessionStorage.getItem('go-ai')) { sessionStorage.removeItem('go-ai'); document.getElementById('ai')?.scrollIntoView({ block: 'start' }); }
+  }, []);
   const T = S.types;
   const setT = (k: keyof Types) => update(s => { s.types = { ...s.types, [k]: s.types[k] === false }; });
   return (

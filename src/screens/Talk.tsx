@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LEVELS, SCENARIOS } from '../data/content';
-import { LevelBar, MicIcon, SamFace, Say, StopIcon, rateOf } from '../components/ui';
+import { LevelBar, MicIcon, SamFace, Say, StopIcon, rateOf, NeedKey } from '../components/ui';
 import { useStore, update, st, markDone, aiConfig, hasAI, getS } from '../lib/store';
 import { ask, AIError, type Msg } from '../lib/ai';
 import { samSystem, parseOut, estToLv, EST, nz } from '../lib/chat';
@@ -138,7 +138,7 @@ export default function Talk() {
       <>
         <LevelBar />
         <div className="tcard talkintro"><SamFace size={64} /><p><b>アメリカ人の「サム」と英会話</b><br />英語でふつうに話すだけでOK。聞き取れなかったときは聞き返してくれます。不自然な表現は「より自然な言い方」「ネイティブなら」で教えてくれます。言葉に詰まったら「日本語でヘルプ」を押して日本語で話してください。</p></div>
-        {!hasAI() && <p className="note">会話にはAIのキーが必要です。<a href="#settings">設定</a>で、無料のGemini APIキーを入れてください。</p>}
+        {!hasAI() && <NeedKey what="サムとの会話" />}
         {groups.map(g => (
           <div key={g}>
             <h2>{g}</h2>

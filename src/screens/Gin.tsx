@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Say, SpkIcon, say, toast } from '../components/ui';
+import { Say, SpkIcon, say, toast, NeedKey } from '../components/ui';
 import { useStore, update, st, markDone, setGin, aiConfig, hasAI, getSecrets } from '../lib/store';
 import { askJson, throttled, AIError } from '../lib/ai';
 import { cleanChunks, chunkPrompt, mergeItems } from '../lib/gin';
@@ -58,7 +58,7 @@ function Import() {
         </div>
       )}
       {err && <p className="note">{err}</p>}
-      {!hasAI() && <p className="note">読み込みにはAIを使います。<a href="#settings">設定</a>で、無料のGemini APIキーを入れてください。</p>}
+      {!hasAI() && <NeedKey what="銀フレの読み込み" />}
     </>
   );
 }
