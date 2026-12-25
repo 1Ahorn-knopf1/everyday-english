@@ -73,3 +73,31 @@ describe('conversation output', () => {
     expect(parseOut('Hi!\n###\n{"heard":"o').meta).toEqual({});
   });
 });
+
+describe('Gemini thinking settings', () => {
+  it('asks for minimal thinking, falls back when the model refuses, and ignores thought parts', async () => {
+    const { ask } = await import('../lib/ai');
+    const bodies: { generationConfig: Record<string, unknown> }[] = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (_u: string, init: { body: string }) => {
+      const body = JSON.parse(init.body); bodies.push(body);
+      const tc = body.generationConfig.thinkingConfig;
+      if (tc?.thinkingLevel) return new Response('{"error":{"message":"thinking_level is not supported for this model"}}', { status: 400 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }, { text: 'OK' }] }, finishReason: 'STOP' }] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const t = await ask({ provider: 'gemini', key: 'AQ.x', model: 'gemini-2.5-flash' }, [{ role: 'user', content: 'hi' }], { maxTokens: 10 });
+      expect(t).toBe('OK');
+      expect(bodies[0].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
+      expect(bodies[1].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+      expect(bodies[1].generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(2048);
+    } finally { globalThis.fetch = orig; }
+  });
+  it('reports an empty answer instead of returning nothing', async () => {
+    const { ask } = await import('../lib/ai');
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ candidates: [{ content: {}, finishReason: 'MAX_TOKENS' }] }), { status: 200 })) as typeof fetch;
+    try { await expect(ask({ provider: 'gemini', key: 'AQ.x', model: 'm' }, [{ role: 'user', content: 'hi' }])).rejects.toThrow(/途中で止まりました/); }
+    finally { globalThis.fetch = orig; }
+  });
+});

@@ -15,7 +15,7 @@ function AISettings() {
     setMsg('確認しています…');
     try {
       if (SEC.provider === 'gemini') { const m = await listGeminiModels(SEC.geminiKey); setModels(m); }
-      const t = await ask(aiConfig(), [{ role: 'user', content: 'Reply with just: OK' }], { maxTokens: 10 });
+      const t = await ask(aiConfig(), [{ role: 'user', content: 'Reply with just: OK' }], { maxTokens: 50 });
       setMsg(t.trim() ? 'つながりました！' : 'つながりましたが、返事が空でした');
     } catch (e) { setMsg(e instanceof AIError ? e.message : '確認できませんでした'); }
   };

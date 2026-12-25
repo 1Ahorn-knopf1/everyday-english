@@ -45,16 +45,36 @@ async function readSSE(res: Response, onEvent: (data: unknown) => void) {
   }
 }
 
+/**
+ * Recent Gemini models "think" before answering, and thinking counts against maxOutputTokens,
+ * which can leave the answer empty or cut off. Ask for minimal thinking (fast, good for chat);
+ * fall back to a zero thinking budget (Gemini 2.5), then to no setting, per model.
+ */
+type Think = 'level' | 'budget' | 'none';
+const thinkMode: Record<string, Think> = {};
+const thinkConfig = (t: Think) => t === 'level' ? { thinkingConfig: { thinkingLevel: 'minimal' } } : t === 'budget' ? { thinkingConfig: { thinkingBudget: 0 } } : {};
+
 async function askGemini(cfg: AIConfig, messages: Msg[], o: Opts): Promise<string> {
   const stream = !!o.onText;
   const model = cfg.model || DEFAULT_MODEL.gemini;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
-  const body = {
-    contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-    ...(o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}),
-    generationConfig: { maxOutputTokens: o.maxTokens ?? 1024, ...(o.json ? { responseMimeType: 'application/json' } : {}) }
-  };
-  const res = await post(url, { 'x-goog-api-key': cfg.key }, body, o.signal);
+  // Leave room for any thinking the model still does.
+  const maxOut = Math.max(2048, (o.maxTokens ?? 1024) * 2);
+  let res: Response;
+  for (;;) {
+    const think = thinkMode[model] ?? 'level';
+    const body = {
+      contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      ...(o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}),
+      generationConfig: { maxOutputTokens: maxOut, ...thinkConfig(think), ...(o.json ? { responseMimeType: 'application/json' } : {}) }
+    };
+    res = await post(url, { 'x-goog-api-key': cfg.key }, body, o.signal);
+    if (res.status === 400 && think !== 'none') {
+      const t = await res.clone().text();
+      if (/think/i.test(t)) { thinkMode[model] = think === 'level' ? 'budget' : 'none'; continue; }
+    }
+    break;
+  }
   if (!res.ok) {
     const t = await res.text();
     if (res.status === 400 && /API key/i.test(t)) throw new AIError('auth', 'Gemini APIキーが正しくありません');
@@ -63,11 +83,13 @@ async function askGemini(cfg: AIConfig, messages: Msg[], o: Opts): Promise<strin
     if (res.status === 404) throw new AIError('other', `モデル「${model}」が見つかりません。設定でモデルを選び直してください`);
     throw new AIError('other', `エラー ${res.status}: ${t.slice(0, 200)}`);
   }
-  type G = { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const textOf = (j: G) => (j.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
-  if (!stream) return textOf(await res.json() as G);
-  let text = '';
-  await readSSE(res, d => { text += textOf(d as G); o.onText!(text); });
+  type G = { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[] };
+  // Skip "thought" parts; keep only the answer.
+  const textOf = (j: G) => (j.candidates?.[0]?.content?.parts ?? []).filter(p => !p.thought).map(p => p.text ?? '').join('');
+  let text = '', finish = '';
+  if (!stream) { const j = await res.json() as G; text = textOf(j); finish = j.candidates?.[0]?.finishReason ?? ''; }
+  else await readSSE(res, d => { const j = d as G; const piece = textOf(j); if (piece) { text += piece; o.onText!(text); } finish = j.candidates?.[0]?.finishReason ?? finish; });
+  if (!text.trim()) throw new AIError('other', finish === 'MAX_TOKENS' ? 'AIの返事が長すぎて途中で止まりました。もう一度試してください' : finish === 'SAFETY' ? 'AIが返事を控えました。言い方を変えてもう一度どうぞ' : 'AIの返事が空でした。もう一度試してください');
   return text;
 }
 
