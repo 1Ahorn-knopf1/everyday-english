@@ -118,9 +118,45 @@ async function askAnthropic(cfg: AIConfig, messages: Msg[], o: Opts): Promise<st
 }
 
 /** Send a conversation; streams through onText when given. Returns the full text. */
+/**
+ * Never wait forever: every call has a time limit. A streamed answer that shows no text quickly
+ * (some networks or keys never deliver the stream) falls back to one ordinary request.
+ */
 export async function ask(cfg: AIConfig, messages: Msg[], o: Opts = {}): Promise<string> {
   if (!cfg.key) throw new AIError('no_key', '設定でAIのキーを入れてください');
-  return cfg.provider === 'gemini' ? askGemini(cfg, messages, o) : askAnthropic(cfg, messages, o);
+  const call = cfg.provider === 'gemini' ? askGemini : askAnthropic;
+  const attempt = async (opts: Opts, totalMs: number, firstTextMs?: number) => {
+    const ac = new AbortController();
+    let why = '' as '' | 'total' | 'first';
+    const onOuter = () => ac.abort();
+    o.signal?.addEventListener('abort', onOuter);
+    const total = setTimeout(() => { why = 'total'; ac.abort(); }, totalMs);
+    let first = firstTextMs ? setTimeout(() => { why = 'first'; ac.abort(); }, firstTextMs) : undefined;
+    try {
+      return await call(cfg, messages, {
+        ...opts, signal: ac.signal,
+        onText: opts.onText ? (t => { if (first) { clearTimeout(first); first = undefined; } opts.onText!(t); }) : undefined
+      });
+    } catch (e) {
+      if ((why as string) === 'first') throw new AIError('network', 'stream-no-text');
+      if ((why as string) === 'total') throw new AIError('network', 'AIの返事が来ませんでした（時間切れ）。通信状態を確かめて、もう一度試してください');
+      throw e;
+    } finally {
+      clearTimeout(total); if (first) clearTimeout(first);
+      o.signal?.removeEventListener('abort', onOuter);
+    }
+  };
+  if (!o.onText) return attempt(o, 60000);
+  let shown = false;
+  try {
+    return await attempt({ ...o, onText: t => { shown = true; o.onText!(t); } }, 60000, 15000);
+  } catch (e) {
+    if (shown || (e instanceof AIError && (e.code === 'auth' || e.code === 'rate' || e.code === 'no_key')) || (e as Error).name === 'AbortError') throw e;
+    // Streaming didn't work here: ask once more without streaming.
+    const text = await attempt({ ...o, onText: undefined }, 60000);
+    o.onText(text);
+    return text;
+  }
 }
 
 /** Ask for JSON and parse the first object in the answer. */

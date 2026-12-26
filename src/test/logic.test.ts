@@ -101,3 +101,31 @@ describe('Gemini thinking settings', () => {
     finally { globalThis.fetch = orig; }
   });
 });
+
+describe('AI calls never hang', () => {
+  it('falls back to a normal request when the stream shows no text', async () => {
+    const { ask } = await import('../lib/ai');
+    const orig = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = (async (u: string, init: { signal?: AbortSignal }) => {
+      urls.push(u);
+      if (u.includes('stream')) {
+        // A stream that never sends anything, until aborted.
+        return new Response(new ReadableStream({ start(c) { init.signal?.addEventListener('abort', () => c.error(Object.assign(new Error('aborted'), { name: 'AbortError' }))); } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hi there!\n###\n{}' }] }, finishReason: 'STOP' }] }), { status: 200 });
+    }) as typeof fetch;
+    const vi = await import('vitest');
+    vi.vi.useFakeTimers();
+    try {
+      let shown = '';
+      const p = ask({ provider: 'gemini', key: 'AQ.x', model: 'm' }, [{ role: 'user', content: 'hi' }], { onText: t => { shown = t; } });
+      await vi.vi.advanceTimersByTimeAsync(16000);
+      vi.vi.useRealTimers();
+      await expect(p).resolves.toBe('Hi there!\n###\n{}');
+      expect(shown).toBe('Hi there!\n###\n{}');
+      expect(urls.some(u => u.includes('stream'))).toBe(true);
+      expect(urls.some(u => u.includes(':generateContent'))).toBe(true);
+    } finally { vi.vi.useRealTimers(); globalThis.fetch = orig; }
+  });
+});
