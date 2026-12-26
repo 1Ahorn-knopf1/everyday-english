@@ -11,7 +11,7 @@ export const blank = (): AppState => ({
   v: 1, t: 0, per: 10, cards: {}, intro: {}, streak: 0, last: '', st: {}, lv: 0, lp: {}, spp: {}, gp: {},
   auto: true, up: true, goal: 20, qn: 10,
   types: { mean: true, ear: true, listen: true, speak: true, gram: true, talk: true, gin: true },
-  ja: 'auto', rate: 'normal', hands: true, talkSend: 'button', shadow: false, est: '', gin: {}, gu: 0
+  ja: 'auto', rate: 'normal', hands: true, talkSend: 'button', shadow: false, est: '', gin: {}, gu: 0, seen: {}
 });
 
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) ?? 'null') as T; } catch { return null; } };

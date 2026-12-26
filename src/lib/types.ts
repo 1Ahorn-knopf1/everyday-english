@@ -41,6 +41,8 @@ export interface AppState {
   est: string;
   gin: Record<number, Card>;
   gu: number;
+  /** How many times each practice item has been shown (to avoid repeats). */
+  seen: Record<string, number>;
 }
 
 export interface Secrets {

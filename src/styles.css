@@ -216,3 +216,43 @@ textarea{font:inherit}
 .ok-t{color:var(--ok);font-weight:800}.ng-t{color:var(--ng);font-weight:800}
 .mic.listening{animation:pulse 1.2s infinite;background:#c42a14}
 .howto{font-size:14px;line-height:1.7;padding-left:1.2em}
+
+/* Focused lesson layout (Duolingo-style): no header or menu while practicing */
+body.focus header, body.focus nav, body.focus .mhead { display: none }
+body.focus { padding-bottom: env(safe-area-inset-bottom) }
+body.focus main { padding-top: calc(10px + env(safe-area-inset-top)); min-height: 100svh; display: flex; flex-direction: column }
+.stop { display: flex; align-items: center; gap: 12px; margin-bottom: 14px }
+.stop .x { width: 44px; height: 44px; font-size: 28px; line-height: 1; color: var(--mute); flex: none }
+.stop .bar { height: 16px; border: 3px solid var(--edge) }
+.stop .cnt { font-weight: 800; font-size: 15px; min-width: 3.2em; text-align: end }
+.ask { margin: 0 0 6px; font-size: 15px; font-weight: 800; color: var(--mute) }
+.qbox { display: flex; flex-direction: column; gap: 12px }
+.qbox .tcard, .qbox .qcard { margin: 0; padding: 16px }
+.qbox .sent { font-size: 22px; margin: 4px 0 8px }
+.qbox .qw { font-size: 34px; margin: 4px 0 8px }
+.qbox .opts { gap: 8px }
+.qbox .opt { padding: 10px 14px; min-height: 52px }
+.ibtns { display: flex; gap: 10px; justify-content: center }
+.ibtn { width: 56px; height: 56px; border-radius: 16px; border: 3px solid var(--edge); background: var(--sun); color: #141a3a; display: grid; place-items: center; box-shadow: 0 4px 0 var(--edge) }
+.ibtn.slow { background: var(--card); color: var(--brand2); width: auto; padding: 0 16px }
+.ibtn svg { width: 26px; height: 26px }
+.ibtn small { display: none }
+.grow { flex: 1 }
+.sheet-space { height: 260px; flex: none }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-top: 4px solid var(--edge); max-height: 62vh; overflow: auto; animation: up .18s ease-out }
+.sheet > * { max-width: 640px; margin-inline: auto }
+.sheet.good { background: color-mix(in srgb, var(--ok) 22%, var(--bg)) }
+.sheet.bad { background: color-mix(in srgb, var(--ng) 20%, var(--bg)) }
+.sheet.neutral { background: var(--card) }
+.sheet .st { display: block; font-size: 22px; font-family: "Dela Gothic One", "M PLUS Rounded 1c", sans-serif; font-weight: 400 }
+.sheet.good .st { color: var(--ok) } .sheet.bad .st { color: var(--ng) }
+.sheet p { margin: 6px 0 0 }
+.sheet .big { margin: 12px auto 0; display: block }
+@keyframes up { from { transform: translateY(40px); opacity: .4 } to { transform: none; opacity: 1 } }
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none } }
+.startcard { border: 3px solid var(--edge); border-radius: 20px; padding: 16px; background: var(--card); margin: 10px 0 }
+.startcard .big { margin-bottom: 0 }
+.done-box { display: flex; flex-direction: column; gap: 10px; margin-top: 10vh }
+body.focus .chatf { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)) }
+.ttop { display: flex; align-items: center; gap: 10px; margin-bottom: 8px }
+.ttop .x { width: 44px; height: 44px; font-size: 28px; color: var(--mute) }

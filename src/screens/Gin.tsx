@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Say, SpkIcon, say, toast, NeedKey } from '../components/ui';
+import { useFocus, SessionTop, Sheet, Done } from '../components/session';
 import { useStore, update, st, markDone, setGin, aiConfig, hasAI, getSecrets } from '../lib/store';
 import { askJson, throttled, AIError } from '../lib/ai';
 import { cleanChunks, chunkPrompt, mergeItems } from '../lib/gin';
@@ -108,6 +109,7 @@ export default function Gin() {
   const [play, setPlay] = useState<{ i: number; on: boolean } | null>(null);
   const playRun = useRef(0);
   useEffect(() => () => { playRun.current++; stopSpeaking(); }, []);
+  useFocus(!!G || !!play);
   if (!GIN.length) return <Import />;
 
   const gst = (n: number) => S.gin[n];
@@ -124,6 +126,7 @@ export default function Gin() {
     return { ...g, ans: null, show: false, opts: g.mode === 'card' ? [] : optsFor(x, g.mode === 'ear' ? 'p' : 'wj') };
   };
 
+  const startMode = (mode: Mode) => { const q = shuffle(queue()); if (!q.length) { toast('このユニットは今日の分が終わっています'); return; } setG(prep({ mode, q, i: 0, ok: 0, ng: 0, retry: new Set(), show: false, ans: null, opts: [] })); scrollTo(0, 0); };
   // Listen-through: headword, then the phrase twice, then the next one.
   const playFrom = async (i: number) => {
     const me = ++playRun.current;
@@ -142,8 +145,9 @@ export default function Gin() {
     const list = unitItems(u), it = list[play.i];
     return (
       <>
+        <SessionTop i={Math.min(play.i, list.length)} n={list.length} onClose={() => { playRun.current++; stopSpeaking(); setPlay(null); }} label="聞き流し" />
         <div className="qcard">
-          <p className="mute">聞き流し {Math.min(play.i + 1, list.length)} / {list.length}</p>
+          <p className="mute">{Math.min(play.i + 1, list.length)} / {list.length}</p>
           {it ? <><div className="qw">{it.w}</div><p className="sent" style={{ fontSize: 20 }}>{it.p}</p><p className="mute">{it.wj}　{it.pj}</p></> : <div className="qw">おわり</div>}
         </div>
         <div className="row">
@@ -156,11 +160,9 @@ export default function Gin() {
   }
 
   if (G) {
-    if (G.i >= G.q.length) return (
-      <><div className="qcard"><div className="qw">おつかれさま！</div><p>できた <b>{G.ok}</b> ／ もう一度 <b>{G.ng}</b></p></div><button className="big" onClick={() => setG(null)}>銀フレのトップへ</button></>
-    );
+    if (G.i >= G.q.length) return <Done ok={G.ok} ng={G.ng} onAgain={() => { const m = G.mode; setG(null); setTimeout(() => startMode(m), 0); }} onExit={() => setG(null)} />;
     const x = G.q[G.i], a = G.ans;
-    const head = <div className="qhead"><button className="link" onClick={() => setG(null)}>やめる</button><div className="bar"><i style={{ width: (G.i / G.q.length) * 100 + '%' }} /></div><span>{G.i + 1}/{G.q.length}</span></div>;
+    const head = <SessionTop i={G.i} n={G.q.length} onClose={() => setG(null)} />;
     const result = (ok: boolean) => {
       mark(x.n, ok);
       const q = [...G.q]; let retry = G.retry;
@@ -193,17 +195,15 @@ export default function Gin() {
           {G.opts.map((o, k) => <button key={k} className={'opt' + (a != null ? (o === x[key] ? ' ok' : k === a ? ' ng' : '') : '')} disabled={a != null} onClick={() => setG({ ...result(o === x[key]), ans: k })}>{o}</button>)}
         </div>
         {a != null && (
-          <>
-            <div className={'fb ' + (G.opts[a] === x[key] ? 'good' : 'bad')}><b>{G.opts[a] === x[key] ? '正解！' : 'おしい！'}</b><p style={{ margin: '4px 0 0' }}>{x.w}：{x.wj}<br />{x.p}<br /><span className="mute">{x.pj}</span></p></div>
-            <button className="big" onClick={() => { setG(prep({ ...G, i: G.i + 1 })); scrollTo(0, 0); }}>次へ</button>
-          </>
+          <Sheet ok={G.opts[a] === x[key]} title={G.opts[a] === x[key] ? '正解！' : 'おしい！'} next={() => setG(prep({ ...G, i: G.i + 1 }))} nextLabel={G.i + 1 < G.q.length ? '次へ' : '結果を見る'}>
+            <p style={{ color: 'var(--ink)' }}><b>{x.w}</b>：{x.wj}<br />{x.p}<br /><span className="mute">{x.pj}</span></p>
+          </Sheet>
         )}
       </>
     );
   }
 
   const known = GIN.filter(x => (gst(x.n)?.b ?? 0) >= 3).length, learning = GIN.filter(x => gst(x.n) && gst(x.n).b < 3).length;
-  const startMode = (mode: Mode) => { const q = shuffle(queue()); if (!q.length) { toast('このユニットは今日の分が終わっています'); return; } setG(prep({ mode, q, i: 0, ok: 0, ng: 0, retry: new Set(), show: false, ans: null, opts: [] })); scrollTo(0, 0); };
   return (
     <>
       <div className="kpi"><div><b>{GIN.length}</b>フレーズ</div><div><b>{known}</b>覚えた</div><div><b>{learning}</b>学習中</div><div><b>{due.length}</b>今日の復習</div></div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LEVELS, SCENARIOS } from '../data/content';
 import { LevelBar, MicIcon, SamFace, Say, StopIcon, rateOf, NeedKey } from '../components/ui';
+import { useFocus } from '../components/session';
 import { useStore, update, st, markDone, aiConfig, hasAI, getS } from '../lib/store';
 import { ask, AIError, type Msg } from '../lib/ai';
 import { samSystem, parseOut, estToLv, EST, nz } from '../lib/chat';
@@ -36,6 +37,8 @@ export default function Talk() {
     document.addEventListener('visibilitychange', vis);
     return () => document.removeEventListener('visibilitychange', vis);
   }, []);
+
+  useFocus(!!sc);
 
   /** Listen for the learner's turn, then send it. */
   const turn = async (lang: 'en-US' | 'ja-JP' = 'en-US', help = false) => {
@@ -155,7 +158,7 @@ export default function Talk() {
   const status = phase === 'thinking' ? ['wait', 'サムが返事をしています…'] : phase === 'speaking' ? ['sam', 'サムが話しています'] : phase === 'listening' ? ['you', S.talkSend !== 'auto' ? 'あなたの番です。話し終わったら「送信」を押してください' : 'あなたの番です。英語で話してください（3秒黙ると送ります）'] : ['tap', paused ? 'マイクはオフです。タップすると再開します' : 'マイクをタップして話す'];
   return (
     <>
-      <div className="qhead"><div style={{ flex: 1 }}><b>{sc.n}</b><br /><span className="mute small">サム：{sc.samJ}／{sc.meJ}</span></div><button className="link" onClick={end}>場面を変える</button></div>
+      <div className="ttop"><button className="x" onClick={end} aria-label="会話を終わる">×</button><div style={{ flex: 1 }}><b>{sc.n}</b><br /><span className="mute small">サム：{sc.samJ}／{sc.meJ}</span></div></div>
       <div className="chat">
         {lines.map((m, i) => m.r === 'a' ? (
           <div key={i} className="msg a"><SamFace size={36} /><div className="bub">
@@ -192,7 +195,7 @@ export default function Talk() {
         <input value={text} onChange={e => setText(e.target.value)} lang="en" autoComplete="off" autoCapitalize="off" placeholder="英語で入力" aria-label="英語で入力" />
         <button className="send" disabled={phase === 'thinking'} style={phase === 'listening' && S.talkSend !== 'auto' ? { background: 'var(--sun)', color: '#141a3a', border: '3px solid var(--edge)' } : undefined}>送信</button>
       </form>
-      <p className="mute small">{S.talkSend !== 'auto' ? '話した言葉は入力欄に入ります。途中で止まっても待っているので、言い終わったら「送信」を押してください（送る前に直すこともできます）。' : ''}「日本語でヘルプ」は、入力欄に日本語を書いてから押すか、そのまま押して日本語で話し、もう一度「日本語でヘルプ」を押すと送ります。</p>
+      <p className="mute small">{S.talkSend !== 'auto' ? '話した言葉は入力欄にたまります。言い終わったら「送信」。' : ''}詰まったら「日本語でヘルプ」。</p>
     </>
   );
 }

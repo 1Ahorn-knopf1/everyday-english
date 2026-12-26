@@ -129,3 +129,26 @@ describe('AI calls never hang', () => {
     } finally { vi.vi.useRealTimers(); globalThis.fetch = orig; }
   });
 });
+
+describe('question data', async () => {
+  const { LISTEN_ALL, GRAMMAR_ALL, SPEAK_ALL } = await import('../data/pools');
+  it('listening answers appear in the sentence and the choices', () => {
+    for (const x of LISTEN_ALL) {
+      expect(x.s.includes(x.c), x.s).toBe(true);
+      expect(x.o.includes(x.c), x.s).toBe(true);
+      expect(new Set(x.o).size, x.s).toBe(x.o.length);
+    }
+  });
+  it('has no duplicate questions', () => {
+    for (const [name, keys] of [['listen', LISTEN_ALL.map(x => x.s)], ['grammar', GRAMMAR_ALL.map(x => x.en)], ['speak', SPEAK_ALL.map(x => x.t)]] as const) {
+      const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
+      expect(dup, name).toEqual([]);
+    }
+  });
+  it('has plenty per level', () => {
+    for (let lv = 0; lv < 5; lv++) {
+      expect(LISTEN_ALL.filter(x => x.lv === lv).length).toBeGreaterThanOrEqual(19);
+      expect(GRAMMAR_ALL.filter(x => x.lv === lv).length).toBeGreaterThanOrEqual(14);
+    }
+  });
+});

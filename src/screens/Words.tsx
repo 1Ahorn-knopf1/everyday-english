@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { WORDS } from '../data/content';
 import { Say, SpkIcon, say } from '../components/ui';
+import { useFocus, SessionTop, Sheet, Done } from '../components/session';
 import { useStore, update, st, markDone } from '../lib/store';
 import { nextCard, shuffle, today } from '../lib/util';
 import { WMAP, todays, pending, dueIds } from '../lib/words';
@@ -19,6 +20,7 @@ function prep(Q: Quiz, types: { mean?: boolean; ear?: boolean }): Quiz {
 export default function Words() {
   const { S } = useStore();
   const [Q, setQ] = useState<Quiz | null>(null);
+  useFocus(!!Q);
   const ids = todays(), due = dueIds(), n = new Set([...pending(), ...due]).size;
 
   const start = () => {
@@ -28,14 +30,10 @@ export default function Words() {
   };
 
   if (Q) {
-    if (Q.i >= Q.q.length) return (
-      <>
-        <div className="qcard"><div className="qw">おつかれさま！</div><p>正解 <b>{Q.ok}</b> ／ まちがい <b>{Q.ng}</b></p><p className="mute">まちがえた単語は明日また出てきます。</p></div>
-        <button className="big" onClick={() => setQ(null)}>単語リストへ戻る</button>
-      </>
-    );
+    if (Q.i >= Q.q.length) return <Done ok={Q.ok} ng={Q.ng} onAgain={() => { setQ(null); setTimeout(start, 0); }} onExit={() => setQ(null)} note="まちがえた単語は明日また出てきます。" />;
     const x = WMAP[Q.q[Q.i]], a = Q.ans, right = a != null && Q.opts[a] === x.m;
     const answer = (k: number) => {
+      if (Q.ans != null) return;
       const ok = Q.opts[k] === x.m;
       const q = { ...Q, ans: k, ok: Q.ok + (ok ? 1 : 0), ng: Q.ng + (ok ? 0 : 1), q: [...Q.q] };
       update(s => {
@@ -50,25 +48,23 @@ export default function Words() {
     };
     return (
       <>
-        <div className="qhead"><button className="link" onClick={() => setQ(null)}>やめる</button><div className="bar"><i style={{ width: (Q.i / Q.q.length) * 100 + '%' }} /></div><span>{Q.i + 1}/{Q.q.length}</span></div>
-        <div className="qcard">
-          <p className="mute">{Q.listen ? '聞こえた単語の意味は？' : 'この単語の意味は？'}</p>
-          <div className="qw">{!Q.listen || a != null ? x.w : '？'}</div>
-          <Say text={x.w} label={Q.listen ? 'もう一度聞く' : '音を聞く'} />
-        </div>
-        <div className="opts">
-          {Q.opts.map((o, k) => (
-            <button key={k} className={'opt' + (a != null ? (o === x.m ? ' ok' : k === a ? ' ng' : '') : '')} disabled={a != null} onClick={() => answer(k)}>{o}</button>
-          ))}
+        <SessionTop i={Q.i} n={Q.q.length} onClose={() => setQ(null)} />
+        <div className="qbox">
+          <p className="ask">{Q.listen ? '聞こえた単語の意味は？' : 'この単語の意味は？'}</p>
+          <div className="qcard">
+            <div className="qw">{!Q.listen || a != null ? x.w : '？'}</div>
+            <div className="ibtns"><button className="ibtn" onClick={() => say(x.w)} aria-label="音を聞く"><SpkIcon /></button></div>
+          </div>
+          <div className="opts">
+            {Q.opts.map((o, k) => (
+              <button key={k} className={'opt' + (a != null ? (o === x.m ? ' ok' : k === a ? ' ng' : '') : '')} disabled={a != null} onClick={() => answer(k)}>{o}</button>
+            ))}
+          </div>
         </div>
         {a != null && (
-          <>
-            <div className={'fb ' + (right ? 'good' : 'bad')}>
-              <b>{right ? '正解！' : `おしい！ 正解は「${x.m}」`}</b>
-              <div className="ex"><Say text={x.e} small /><span>{x.e}</span></div>
-            </div>
-            <button className="big" onClick={() => { setQ(prep({ ...Q, i: Q.i + 1 }, S.types)); scrollTo(0, 0); }}>次へ</button>
-          </>
+          <Sheet ok={right} title={right ? '正解！' : `正解は「${x.m}」`} next={() => setQ(prep({ ...Q, i: Q.i + 1 }, S.types))} nextLabel={Q.i + 1 < Q.q.length ? '次へ' : '結果を見る'}>
+            <div className="ex"><Say text={x.e} small /><span style={{ color: 'var(--ink)' }}>{x.e}</span></div>
+          </Sheet>
         )}
       </>
     );
