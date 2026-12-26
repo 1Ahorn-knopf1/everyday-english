@@ -6,6 +6,7 @@ import { useStore, update, st, markDone, aiConfig, hasAI, getS } from '../lib/st
 import { ask, AIError, type Msg } from '../lib/ai';
 import { samSystem, parseOut, estToLv, EST, nz } from '../lib/chat';
 import { canListen, listen, speak, stopSpeaking, MicError, type Listening } from '../lib/speech';
+import { OPENINGS } from '../data/openings';
 import type { Scenario } from '../lib/types';
 
 interface Line { r: 'a' | 'u'; t: string; raw?: string; ja?: string; hints?: string[]; help?: boolean; cl?: string; note?: string; fix?: string; native?: string; tip?: string }
@@ -27,11 +28,14 @@ export default function Talk() {
   const L = useRef<Listening | null>(null);
   const pausedRef = useRef(false);
   const scRef = useRef<Scenario | null>(null);
+  const req = useRef<AbortController | null>(null);   // the AI request in progress
+  const [noSound, setNoSound] = useState(false);
+  const [wait, setWait] = useState(0);                // seconds spent waiting for Sam
   const sendNow = useRef<string | null>(null);   // set when the learner presses 送信 while the mic is on
   const bottom = () => requestAnimationFrame(() => scrollTo(0, document.body.scrollHeight));
   const setAll = (ls: Line[]) => { linesRef.current = ls; setLines(ls); };
 
-  useEffect(() => () => { run.current++; L.current?.cancel(); stopSpeaking(); }, []);
+  useEffect(() => () => { run.current++; req.current?.abort(); L.current?.cancel(); stopSpeaking(); }, []);
   useEffect(() => {
     const vis = () => { if (document.hidden) { L.current?.cancel(); stopSpeaking(); } };
     document.addEventListener('visibilitychange', vis);
@@ -39,10 +43,18 @@ export default function Talk() {
   }, []);
 
   useFocus(!!sc);
+  useEffect(() => {
+    setWait(0);
+    if (phase !== 'thinking') return;
+    const t = setInterval(() => setWait(w => w + 1), 1000);
+    return () => clearInterval(t);
+  }, [phase]);
 
   /** Listen for the learner's turn, then send it. */
   const turn = async (lang: 'en-US' | 'ja-JP' = 'en-US', help = false) => {
     const me = ++run.current;
+    req.current?.abort();
+    setErr('');
     const manual = getS().talkSend !== 'auto';
     stopSpeaking();
     sendNow.current = null;
@@ -65,24 +77,36 @@ export default function Talk() {
     } catch (e) {
       if (me !== run.current) return;
       setPhase('idle');
-      setErr(e instanceof MicError && e.code === 'not_allowed' ? 'マイクが許可されていません。ブラウザの設定でこのサイトのマイクを許可してください' : 'マイクを開始できませんでした');
+      setErr(e instanceof MicError && e.code === 'not_allowed' ? 'マイクが許可されていません。ブラウザの設定でこのサイトのマイクを許可してください' : 'マイクの聞き取りを開始できませんでした。もう一度マイクを押すか、文字で入力してください');
     }
   };
 
+  /** Say Sam's line, then open the mic for the learner. */
+  const samSpeaks = async (say: string, me: number) => {
+    setPhase('speaking'); bottom();
+    const heard = await speak(say, rateOf());
+    if (me !== run.current) return;
+    setNoSound(!heard);
+    if (getS().hands && !pausedRef.current && canListen && !document.hidden) void turn(); else setPhase('idle');
+  };
+
   /** Ask Sam for the next line, show it as it streams, speak it, then listen again. */
-  const callSam = async (first: boolean) => {
+  const callSam = async () => {
     const scn = scRef.current; if (!scn) return;
     const me = ++run.current;
+    req.current?.abort();
+    const ac = req.current = new AbortController();
+    stopSpeaking();
     setPhase('thinking'); setErr(''); setStream(''); bottom();
     const msgs: Msg[] = [{ role: 'user', content: '(Start the conversation now with your first line.)' }];
     linesRef.current.slice(-30).forEach(m => msgs.push(m.r === 'a' ? { role: 'assistant', content: m.raw ?? m.t } : { role: 'user', content: m.t }));
     try {
-      const raw = await ask(aiConfig(), msgs, { system: samSystem(scn, getS()), maxTokens: 700, onText: t => { if (me === run.current) setStream(parseOut(t).reply); } });
+      const raw = await ask(aiConfig(), msgs, { system: samSystem(scn, getS()), maxTokens: 700, signal: ac.signal, onText: t => { if (me === run.current) setStream(parseOut(t).reply); } });
       if (me !== run.current) return;
       const { reply, meta } = parseOut(raw);
       const ls = [...linesRef.current];
       const u = ls[ls.length - 1];
-      if (!first && u?.r === 'u') {
+      if (u?.r === 'u') {
         const h = String(meta.heard ?? '').toLowerCase();
         const upd: Line = { ...u, cl: h.startsWith('ok') ? 'clear' : h.startsWith('part') ? 'barely' : h.startsWith('no') ? 'unclear' : '', note: meta.note ?? '' };
         if (meta.fix && nz(meta.fix) !== nz(u.t)) { upd.fix = meta.fix; upd.tip = meta.tip; }
@@ -97,14 +121,11 @@ export default function Talk() {
       ls.push({ r: 'a', t: say, raw: raw || say, ja: meta.ja ?? '', hints: (meta.hints ?? []).slice(0, 3).map(String) });
       setAll(ls); setStream(''); setShowHints(false);
       update(() => { const d = st(); d.tk = (d.tk ?? 0) + 1; markDone(); });
-      setPhase('speaking'); bottom();
-      await speak(say, rateOf());
-      if (me !== run.current) return;
-      if (getS().hands && !pausedRef.current && canListen) void turn(); else setPhase('idle');
+      await samSpeaks(say, me);
     } catch (e) {
       if (me !== run.current) return;
       setPhase('idle'); setStream('');
-      setErr(e instanceof AIError ? e.message : '返事を受け取れませんでした');
+      setErr(e instanceof AIError ? e.message + (e.detail ? `［${e.detail}］` : '') : '返事を受け取れませんでした');
     }
   };
 
@@ -112,15 +133,22 @@ export default function Talk() {
     const v = t.trim(); if (!v && !help) return;
     const line: Line = help ? { r: 'u', t: '[HELP] ' + (v || "I'm stuck. Please help me in Japanese with what I could say next."), help: true } : { r: 'u', t: v };
     setAll([...linesRef.current, line]);
-    await callSam(false);
+    await callSam();
   };
 
   const start = (s: Scenario) => {
-    run.current++; L.current?.cancel(); stopSpeaking();
-    scRef.current = s; setSc(s); setAll([]); setPaused(false); pausedRef.current = false; setErr('');
-    void callSam(true);
+    const me = ++run.current;
+    req.current?.abort(); L.current?.cancel(); stopSpeaking();
+    scRef.current = s; setSc(s); setPaused(false); pausedRef.current = false; setErr(''); setText(''); setShowHints(false);
+    // The first line is built in and spoken inside this tap, so it never waits for the AI and the phone allows the sound.
+    const o = OPENINGS[s.n];
+    setAll([{ r: 'a', t: o.t, ja: o.ja, hints: o.h }]);
+    void samSpeaks(o.t, me);
   };
-  const end = () => { run.current++; L.current?.cancel(); stopSpeaking(); scRef.current = null; setSc(null); setAll([]); setPhase('idle'); scrollTo(0, 0); };
+  const end = () => { run.current++; req.current?.abort(); L.current?.cancel(); stopSpeaking(); scRef.current = null; setSc(null); setAll([]); setPhase('idle'); scrollTo(0, 0); };
+
+  /** Stop waiting for Sam; everything can be used again. */
+  const stopWaiting = () => { run.current++; req.current?.abort(); setStream(''); setPhase('idle'); setErr('返事を待つのをやめました。'); };
 
   const micTap = () => {
     if (phase === 'listening') { setPaused(true); pausedRef.current = true; sendNow.current = null; L.current?.stop(); return; }
@@ -128,7 +156,6 @@ export default function Talk() {
     void turn();
   };
   const help = () => {
-    if (phase === 'thinking') return;
     if (phase === 'listening') { sendNow.current = text; L.current?.stop(); return; }
     if (text.trim()) { const v = text; setText(''); void send(v, true); return; }
     // Speak Japanese for one turn.
@@ -155,7 +182,7 @@ export default function Talk() {
 
   const easy = S.ja === 'always' || (S.ja !== 'off' && S.lv <= 1), noja = S.ja === 'off';
   const last = lines[lines.length - 1];
-  const status = phase === 'thinking' ? ['wait', 'サムが返事をしています…'] : phase === 'speaking' ? ['sam', 'サムが話しています'] : phase === 'listening' ? ['you', S.talkSend !== 'auto' ? 'あなたの番です。話し終わったら「送信」を押してください' : 'あなたの番です。英語で話してください（3秒黙ると送ります）'] : ['tap', paused ? 'マイクはオフです。タップすると再開します' : 'マイクをタップして話す'];
+  const status = phase === 'thinking' ? ['wait', wait < 6 ? 'サムが考えています…' : `混み合っているので、別のAIにも聞いています…（${wait}秒）`] : phase === 'speaking' ? ['sam', 'サムが話しています'] : phase === 'listening' ? ['you', S.talkSend !== 'auto' ? 'あなたの番です。話し終わったら「送信」を押してください' : 'あなたの番です。英語で話してください（3秒黙ると送ります）'] : ['tap', paused ? 'マイクはオフです。タップすると再開します' : 'マイクをタップして話す'];
   return (
     <>
       <div className="ttop"><button className="x" onClick={end} aria-label="会話を終わる">×</button><div style={{ flex: 1 }}><b>{sc.n}</b><br /><span className="mute small">サム：{sc.samJ}／{sc.meJ}</span></div></div>
@@ -176,7 +203,7 @@ export default function Talk() {
           </div>
         ))}
         {phase === 'thinking' && <div className="msg a"><SamFace size={36} /><div className="bub"><div className="en">{stream}</div>{!stream && <span className="mute">…</span>}</div></div>}
-        {err && <p className="note">{err} <button className="link" onClick={() => void callSam(linesRef.current.length === 0)}>もう一度</button></p>}
+        {err && <p className="note">{err} <button className="link" onClick={() => void callSam()}>もう一度</button></p>}
       </div>
       {last?.r === 'a' && last.hints?.length && phase !== 'thinking' ? (
         easy || showHints
@@ -184,16 +211,17 @@ export default function Talk() {
           : <button className="link" onClick={() => setShowHints(true)}>ヒントを見る</button>
       ) : null}
       <p className={'turn t-' + status[0]} role="status">{status[1]}{phase === 'listening' && live && S.talkSend === 'auto' ? `：${live}` : ''}</p>
+      {phase === 'thinking' && wait >= 3 && <button className="link" onClick={stopWaiting}>待つのをやめる</button>}
+      {noSound && phase !== 'speaking' && <p className="mute small" style={{ margin: '4px 0' }}>サムの声が聞こえないときは、スマホの「メディアの音量」を上げてから、吹き出しのスピーカーを押してください。</p>}
       <form className="chatf" onSubmit={e => {
         e.preventDefault();
-        if (phase === 'thinking') return;
         if (phase === 'listening' && S.talkSend !== 'auto') { sendNow.current = text; L.current?.stop(); return; }
         if (text.trim()) { const v = text; setText(''); run.current++; L.current?.cancel(); void send(v); }
       }}>
-        <button type="button" className="chelp" onClick={help} disabled={phase === 'thinking'}>日本語で<br />ヘルプ</button>
-        <button type="button" className={'mic sm' + (phase === 'listening' ? ' rec' : '')} onClick={micTap} disabled={!canListen || phase === 'thinking'} aria-label={phase === 'listening' ? 'マイクを止める' : '話す'}>{phase === 'listening' ? <StopIcon /> : <MicIcon />}</button>
+        <button type="button" className="chelp" onClick={help}>日本語で<br />ヘルプ</button>
+        <button type="button" className={'mic sm' + (phase === 'listening' ? ' rec' : '')} onClick={micTap} disabled={!canListen} aria-label={phase === 'listening' ? 'マイクを止める' : '話す'}>{phase === 'listening' ? <StopIcon /> : <MicIcon />}</button>
         <input value={text} onChange={e => setText(e.target.value)} lang="en" autoComplete="off" autoCapitalize="off" placeholder="英語で入力" aria-label="英語で入力" />
-        <button className="send" disabled={phase === 'thinking'} style={phase === 'listening' && S.talkSend !== 'auto' ? { background: 'var(--sun)', color: '#141a3a', border: '3px solid var(--edge)' } : undefined}>送信</button>
+        <button className="send" style={phase === 'listening' && S.talkSend !== 'auto' ? { background: 'var(--sun)', color: '#141a3a', border: '3px solid var(--edge)' } : undefined}>送信</button>
       </form>
       <p className="mute small">{S.talkSend !== 'auto' ? '話した言葉は入力欄にたまります。言い終わったら「送信」。' : ''}詰まったら「日本語でヘルプ」。</p>
     </>

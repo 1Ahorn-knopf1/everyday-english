@@ -1,15 +1,15 @@
 import { MODES } from '../App';
 import { Icon, IP, SamFace } from '../components/ui';
 import { useStore, st, getS, getGin } from '../lib/store';
-import { todays } from '../lib/words';
+import { courseOf } from '../lib/words';
 
 interface Task { t: string; n: string; sub: string; done: boolean; ic: string; bg: string }
 
 export function tasks(): Task[] {
   const S = getS(), GIN = getGin();
-  const s = st(), n = S.qn || 10, ids = todays(), T = S.types;
+  const s = st(), n = S.qn || 10, T = S.types;
   const L: Task[] = [];
-  if (T.mean !== false || T.ear !== false) L.push({ t: 'words', n: '単語クイズ', sub: `今日の${ids.length}語`, done: ids.length > 0 && ids.every(i => S.cards[i]), ic: IP.book, bg: '#ffc933' });
+  if (T.mean !== false || T.ear !== false) L.push({ t: 'words', n: '単語', sub: `${courseOf(S.course).n}・${Math.min(s.wq ?? 0, n)} / ${n}問`, done: (s.wq ?? 0) >= n, ic: IP.book, bg: '#ffc933' });
   if (T.listen !== false) L.push({ t: 'listening', n: 'リスニング', sub: `${Math.min(s.ls, n)} / ${n}問`, done: s.ls >= n, ic: IP.ear, bg: '#7fd6ff' });
   if (T.speak !== false) L.push({ t: 'speaking', n: '発音', sub: `${Math.min(s.sp, 5)} / 5文`, done: s.sp >= 5, ic: IP.mic, bg: '#ff9a85' });
   if (T.gram !== false) L.push({ t: 'grammar', n: '並べかえ', sub: `${Math.min(s.gr ?? 0, n)} / ${n}問`, done: (s.gr ?? 0) >= n, ic: IP.blocks, bg: '#a8eccb' });

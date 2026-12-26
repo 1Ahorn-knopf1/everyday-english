@@ -35,6 +35,7 @@ export function listen(o: ListenOpts = {}): Listening {
   let finals: string[] = [], lastAlts: string[] = [], interim = '', prior = '';
   let silence: ReturnType<typeof setTimeout> | undefined;
   const started = Date.now();
+  let sessionAt = 0, quick = 0;
   let resolve!: (v: string[]) => void, reject!: (e: Error) => void;
   const done = new Promise<string[]>((res, rej) => { resolve = res; reject = rej; });
   const text = () => (prior + ' ' + finals.join(' ') + ' ' + interim).replace(/\s+/g, ' ').trim();
@@ -79,9 +80,13 @@ export function listen(o: ListenOpts = {}): Listening {
       const said = text();
       if (said || o.manual || Date.now() - started < (o.maxWaitMs ?? 30000)) {
         prior = said; finals = []; interim = ''; lastAlts = [];
-        try { begin(); } catch { finish(); }
+        // Sessions that die at once mean the recognizer isn't working (no network, mic in use): stop instead of looping.
+        quick = Date.now() - sessionAt < 800 ? quick + 1 : 0;
+        if (quick >= 5) { if (said) return finish(); finished = true; return reject(new MicError('unavailable')); }
+        setTimeout(() => { if (finished) return; try { begin(); } catch { finish(); } }, 250);
       } else finish();
     };
+    sessionAt = Date.now();
     rec.start();
   };
   try { begin(); } catch (e) { reject(e as Error); }
@@ -101,28 +106,41 @@ const pickVoice = (lang: 'en' | 'ja') => {
 };
 
 let speakToken = 0;
-export function stopSpeaking() { speakToken++; if (canSpeak) speechSynthesis.cancel(); }
+export function stopSpeaking() { speakToken++; if (canSpeak && (alive.size || speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel(); alive.clear(); }
 
-function speakOne(text: string, lang: 'en' | 'ja', rate: number, token: number): Promise<void> {
+// Chrome can drop an utterance that nothing refers to, and then never reports its end.
+const alive = new Set<SpeechSynthesisUtterance>();
+
+/** Resolves true when the phone really started speaking. */
+function speakOne(text: string, lang: 'en' | 'ja', rate: number, token: number): Promise<boolean> {
   return new Promise(res => {
-    if (!canSpeak || token !== speakToken) return res();
+    if (!canSpeak || token !== speakToken) return res(false);
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang === 'ja' ? 'ja-JP' : 'en-US';
     const v = pickVoice(lang); if (v) u.voice = v;
     u.rate = rate;
-    const lim = setTimeout(res, Math.max(4000, text.length * 160 / rate));
-    u.onend = u.onerror = () => { clearTimeout(lim); res(); };
+    let began = false;
+    const done = () => { clearTimeout(lim); clearTimeout(silent); alive.delete(u); res(began); };
+    const lim = setTimeout(done, Math.max(4000, text.length * 160 / rate));
+    const silent = setTimeout(() => { if (!began) done(); }, 3500);
+    u.onstart = () => { began = true; };
+    u.onend = () => { began = true; done(); };
+    u.onerror = done;
+    alive.add(u);
+    speechSynthesis.resume?.();
     speechSynthesis.speak(u);
   });
 }
 
 /** Speak English (American voice); Japanese sentences in the text are read with a Japanese voice. */
-export async function speak(text: string, rate = 1): Promise<void> {
+export async function speak(text: string, rate = 1): Promise<boolean> {
   stopSpeaking();
   const token = speakToken;
   const parts = hasJapanese(text) ? text.split(/(?<=[。！？!?.])\s*/).filter(Boolean) : [text];
+  let heard = false;
   for (const p of parts) {
-    if (token !== speakToken) return;
-    await speakOne(p, hasJapanese(p) ? 'ja' : 'en', rate, token);
+    if (token !== speakToken) return true;
+    heard = await speakOne(p, hasJapanese(p) ? 'ja' : 'en', rate, token) || heard;
   }
+  return heard || token !== speakToken;
 }

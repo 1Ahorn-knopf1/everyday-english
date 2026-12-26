@@ -10,7 +10,7 @@ export interface Card { b: number; d: string }
 
 export interface DayStat {
   nw: number; rv: number; ls: number; lo: number; sp: number; ss: number;
-  gr?: number; go?: number; tk?: number; gn?: number; sec?: number;
+  gr?: number; go?: number; tk?: number; gn?: number; sec?: number; wq?: number;
 }
 
 export interface Types { mean?: boolean; ear?: boolean; listen?: boolean; speak?: boolean; gram?: boolean; talk?: boolean; gin?: boolean }
@@ -41,6 +41,11 @@ export interface AppState {
   est: string;
   gin: Record<number, Card>;
   gu: number;
+  /** Word mode: chosen course, difficulty, how often each word was missed, courses made with AI. */
+  course: string;
+  wl: 'easy' | 'normal' | 'hard';
+  miss: Record<string, number>;
+  custom: import('../data/vocab').Course[];
   /** How many times each practice item has been shown (to avoid repeats). */
   seen: Record<string, number>;
 }

@@ -45,8 +45,7 @@ function Import() {
     setBusy(true); setErr('');
     const lock = await keepAwake();
     const gemini = getSecrets().provider === 'gemini';
-    // On Gemini, prefer the Lite model for this bulk job (higher free daily limit); fall back to the chosen model.
-    let cfg = gemini && !getSecrets().model ? { ...aiConfig(), model: 'gemini-flash-lite-latest' } : aiConfig();
+    const cfg = aiConfig();
     let stopMsg = '';
     const todo = p.parts.map((x, i) => x ? -1 : i).filter(i => i >= 0);
     setProg([p.parts.length - todo.length, p.parts.length]);
@@ -61,7 +60,6 @@ function Import() {
             setProg([p!.parts.filter(Boolean).length, p!.parts.length]);
             return;
           } catch (e) {
-            if (e instanceof AIError && e.code === 'other' && /見つかりません/.test(e.message) && cfg.model !== aiConfig().model) { cfg = aiConfig(); continue; }
             if (e instanceof AIError && e.code === 'auth') { stopMsg = e.message; return; }
             if (e instanceof AIError && e.code === 'rate' && t === 2) { stopMsg = e.message; return; }
             await new Promise(res => setTimeout(res, e instanceof AIError && e.code === 'rate' ? 30000 : 3000));

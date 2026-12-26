@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { LEVELS } from '../data/content';
 import { Chips, Toggle, toast } from '../components/ui';
 import { useStore, update, setSecrets, pullAll, sync, aiConfig } from '../lib/store';
-import { ask, listGeminiModels, AIError, DEFAULT_MODEL, type Provider } from '../lib/ai';
+import { ask, listGeminiModels, AIError, DEFAULT_MODEL, GEMINI_CHAIN, probe, type Provider } from '../lib/ai';
+import { samSystem } from '../lib/chat';
+import { canListen, speak } from '../lib/speech';
+import { SCENARIOS } from '../data/content';
 import { checkRepo } from '../lib/github';
 import type { Types } from '../lib/types';
 
@@ -51,6 +54,34 @@ function AISettings() {
           <p className="mute small">支払い情報を登録しなければ料金はかかりません。そのかわり1分・1日あたりの回数に上限があります。無料枠では、送った内容がGoogleのサービス改善に使われることがあるので、個人情報は話さないでください。</p>
         </details>
       ) : <p className="mute small">Claudeは使った分だけ料金がかかります（Anthropicのコンソールでキーを作成）。</p>}
+    </div>
+  );
+}
+
+function Diagnose() {
+  const { S, SEC } = useStore();
+  const [out, setOut] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    const lines = [`版: ${__BUILD__}`, `マイクの聞き取り: ${canListen ? '使えます' : 'このブラウザでは使えません'}`];
+    setOut([...lines]);
+    lines.push(`声: ${await speak('Hi, this is Sam.') ? '再生できました' : '再生が始まりませんでした'}（英語の声 ${speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)).length}種類）`);
+    setOut([...lines]);
+    const cfg = aiConfig(), models = cfg.provider === 'gemini' ? [...new Set([cfg.model, ...GEMINI_CHAIN])] : [cfg.model];
+    for (const m of models) {
+      const r = await probe(cfg, m, [{ role: 'user', content: 'Hi Sam! I am good.' }], samSystem(SCENARIOS[0], S));
+      lines.push(`${m}: ${r.ok ? 'OK' : '失敗'}（${r.sec.toFixed(1)}秒${r.ok ? '' : '、' + r.note}）`);
+      setOut([...lines]);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="sec"><h3>会話の診断</h3>
+      <p className="small" style={{ margin: 0 }}>マイク・声・AIを順番に調べます。うまく動かないときは、結果をコピーして送ってください（キーは含まれません）。</p>
+      <div className="btnrow"><button className="btn pri" disabled={busy || !(SEC.provider === 'gemini' ? SEC.geminiKey : SEC.anthropicKey)} onClick={run}>{busy ? '調べています…' : '診断する'}</button>
+        {out.length > 0 && !busy && <button className="btn" onClick={() => navigator.clipboard.writeText(out.join('\n')).then(() => toast('コピーしました'), () => toast('コピーできませんでした'))}>結果をコピー</button>}</div>
+      {out.length > 0 && <ul className="howto">{out.map(l => <li key={l}>{l}</li>)}</ul>}
     </div>
   );
 }
@@ -109,7 +140,7 @@ export default function Settings() {
       <div className="sec"><h3>1日の目標</h3><Chips opts={[[10, '10分'], [20, '20分'], [30, '30分']]} cur={S.goal} set={v => update(s => { s.goal = v; })} /></div>
       <div className="sec"><h3>問題の設定</h3>
         <p className="sub">1回の問題数</p><Chips opts={[[5, '5問'], [10, '10問'], [15, '15問']]} cur={S.qn} set={v => update(s => { s.qn = v; })} />
-        <p className="sub">1日の新しい単語</p><Chips opts={[[5, '5語'], [10, '10語'], [15, '15語']]} cur={S.per} set={v => update(s => { s.per = v; })} />
+        <p className="sub">単語のむずかしさ</p><Chips opts={[['easy', 'やさしい'], ['normal', 'ふつう'], ['hard', 'むずかしい']]} cur={S.wl} set={v => update(s => { s.wl = v; })} />
         <p className="sub">出す問題</p>
         <Toggle label="単語：意味を選ぶ" on={T.mean !== false} onClick={() => setT('mean')} />
         <Toggle label="単語：聞いて選ぶ" on={T.ear !== false} onClick={() => setT('ear')} />
@@ -127,6 +158,7 @@ export default function Settings() {
         <p className="mute small">サムの声はアメリカ英語です（スマホに入っている英語の音声を使います）。</p>
       </div>
       <AISettings />
+      <Diagnose />
       <SyncSettings />
       <div className="sec"><h3>アプリとして使う</h3><p className="small" style={{ margin: 0 }}>AndroidのChromeで開き、メニュー（︙）→「ホーム画面に追加」または「アプリをインストール」を選ぶと、アプリのように使えます。</p>
         <div className="btnrow"><button className="btn" onClick={() => { void pullAll(); toast('最新のデータを読み込みました'); }}>データを読み込み直す</button></div></div>

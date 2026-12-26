@@ -6,13 +6,21 @@ export interface Msg { role: 'user' | 'assistant'; content: string }
 export type Provider = 'gemini' | 'anthropic';
 
 export class AIError extends Error {
-  constructor(public code: 'no_key' | 'auth' | 'rate' | 'network' | 'other', message: string) { super(message); }
+  /** detail: what each model answered, for the person to report. */
+  constructor(public code: 'no_key' | 'auth' | 'rate' | 'busy' | 'network' | 'other', message: string, public detail = '') { super(message); }
 }
 
 export interface AIConfig { provider: Provider; key: string; model: string }
 interface Opts { system?: string; maxTokens?: number; json?: boolean; onText?: (text: string) => void; signal?: AbortSignal }
 
-export const DEFAULT_MODEL: Record<Provider, string> = { gemini: 'gemini-flash-latest', anthropic: 'claude-haiku-5-5' };
+export const DEFAULT_MODEL: Record<Provider, string> = { gemini: 'gemini-flash-lite-latest', anthropic: 'claude-haiku-5-5' };
+
+/** Both providers want turns to alternate; join neighbours from the same speaker. */
+const joined = (ms: Msg[]) => ms.reduce<Msg[]>((a, m) => {
+  const l = a[a.length - 1];
+  if (l && l.role === m.role) a[a.length - 1] = { ...l, content: l.content + '\n' + m.content }; else a.push(m);
+  return a;
+}, []);
 
 function rateMsg(provider: Provider) {
   return provider === 'gemini' ? '無料枠の回数の上限に達しました。少し待つか、明日また使えます' : '混み合っています。少し待ってからもう一度どうぞ';
@@ -35,7 +43,7 @@ async function readSSE(res: Response, onEvent: (data: unknown) => void) {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
     let i: number;
     while ((i = buf.indexOf('\n\n')) >= 0) {
       const block = buf.slice(0, i); buf = buf.slice(i + 2);
@@ -79,7 +87,8 @@ async function askGemini(cfg: AIConfig, messages: Msg[], o: Opts): Promise<strin
     const t = await res.text();
     if (res.status === 400 && /API key/i.test(t)) throw new AIError('auth', 'Gemini APIキーが正しくありません');
     if (res.status === 401 || res.status === 403) throw new AIError('auth', 'Gemini APIキーが使えない状態です。AI Studioで新しいキーを作り直して、もう一度貼り付けてみてください');
-    if (res.status === 429) throw new AIError('rate', rateMsg('gemini'));
+    if (res.status === 429) throw new AIError('rate', rateMsg('gemini'), /PerDay/i.test(t) ? '429 day' : '429');
+    if (res.status >= 500) throw new AIError('busy', 'AIが混み合っています。少し待ってからもう一度どうぞ', String(res.status));
     if (res.status === 404) throw new AIError('other', `モデル「${model}」が見つかりません。設定でモデルを選び直してください`);
     throw new AIError('other', `エラー ${res.status}: ${t.slice(0, 200)}`);
   }
@@ -117,46 +126,102 @@ async function askAnthropic(cfg: AIConfig, messages: Msg[], o: Opts): Promise<st
   return text;
 }
 
-/** Send a conversation; streams through onText when given. Returns the full text. */
 /**
- * Never wait forever: every call has a time limit. A streamed answer that shows no text quickly
- * (some networks or keys never deliver the stream) falls back to one ordinary request.
+ * Free Gemini models sometimes answer 503, hit a small daily limit, or accept a request and then never reply.
+ * So one model is never trusted alone: when a model fails, or stays silent for a few seconds, the next one is
+ * asked as well, and whichever speaks first wins. Models that failed are skipped for a while.
  */
-export async function ask(cfg: AIConfig, messages: Msg[], o: Opts = {}): Promise<string> {
-  if (!cfg.key) throw new AIError('no_key', '設定でAIのキーを入れてください');
+export const GEMINI_CHAIN = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash'];
+const coolUntil: Record<string, number> = {};
+function cool(model: string, e: unknown) {
+  if (!(e instanceof AIError)) return;
+  const ms = e.code === 'rate' ? (/day/.test(e.detail) ? 3600e3 : 60e3) : e.code === 'busy' ? 60e3 : /見つかりません/.test(e.message) ? 24 * 3600e3 : 0;
+  if (ms) coolUntil[model] = Date.now() + ms;
+}
+export function modelsFor(cfg: AIConfig): string[] {
+  if (cfg.provider !== 'gemini') return [cfg.model || DEFAULT_MODEL.anthropic];
+  const all = [...new Set([cfg.model || DEFAULT_MODEL.gemini, ...GEMINI_CHAIN])];
+  const ready = all.filter(m => (coolUntil[m] ?? 0) < Date.now());
+  return ready.length ? ready : all;
+}
+
+/** Send a conversation; streams through onText when given. Returns the full text. Never waits forever. */
+export function ask(cfg: AIConfig, messages: Msg[], o: Opts = {}): Promise<string> {
+  if (!cfg.key) return Promise.reject(new AIError('no_key', '設定でAIのキーを入れてください'));
   const call = cfg.provider === 'gemini' ? askGemini : askAnthropic;
-  const attempt = async (opts: Opts, totalMs: number, firstTextMs?: number) => {
-    const ac = new AbortController();
-    let why = '' as '' | 'total' | 'first';
-    const onOuter = () => ac.abort();
-    o.signal?.addEventListener('abort', onOuter);
-    const total = setTimeout(() => { why = 'total'; ac.abort(); }, totalMs);
-    let first = firstTextMs ? setTimeout(() => { why = 'first'; ac.abort(); }, firstTextMs) : undefined;
-    try {
-      return await call(cfg, messages, {
-        ...opts, signal: ac.signal,
-        onText: opts.onText ? (t => { if (first) { clearTimeout(first); first = undefined; } opts.onText!(t); }) : undefined
+  const msgs = joined(messages), chat = !!o.onText;
+  const nextAfter = chat ? 5000 : 25000, totalMs = chat ? 25000 : 90000, stallMs = 6000;
+  const models = modelsFor(cfg);
+  // Second-choice order also includes a plain (not streamed) try, in case the network holds streams back.
+  const plan: { model: string; stream: boolean }[] = models.map(model => ({ model, stream: chat }));
+  if (chat) plan.splice(Math.min(2, plan.length), 0, { model: models[0], stream: false });
+
+  return new Promise<string>((resolve, reject) => {
+    const acs: AbortController[] = [], log: string[] = [];
+    let next = 0, running = 0, over = false, winner = -1, text = '', lastErr: unknown;
+    let hedge: ReturnType<typeof setTimeout> | undefined, stall: ReturnType<typeof setTimeout> | undefined;
+    const pend = new Map<number, number>();   // attempts still silent: id → start time
+    /** Models that kept silent while another answered go to the back of the line for a while. */
+    const benchSilent = () => pend.forEach((t0, i) => { if (i !== winner && Date.now() - t0 >= nextAfter - 500) coolUntil[plan[i].model] = Date.now() + 5 * 60e3; });
+    const finish = (f: () => void) => {
+      if (over) return; over = true;
+      clearTimeout(hedge); clearTimeout(stall); clearTimeout(total);
+      o.signal?.removeEventListener('abort', onAbort);
+      acs.forEach(a => a.abort()); f();
+    };
+    const fail = (e: unknown) => finish(() => {
+      const err = e instanceof AIError ? e : new AIError('other', '返事を受け取れませんでした');
+      reject(new AIError(err.code, err.message, log.join(' / ')));
+    });
+    const onAbort = () => finish(() => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    const total = setTimeout(() => {
+      if (text.trim()) finish(() => resolve(text));
+      else { log.push(`${totalMs / 1000}秒待っても返事なし`); fail(new AIError('busy', 'AIが混み合っていて、返事が来ませんでした。もう一度試してください')); }
+    }, totalMs);
+    if (o.signal?.aborted) return onAbort();
+    o.signal?.addEventListener('abort', onAbort);
+
+    const launch = () => {
+      clearTimeout(hedge);
+      if (over || winner >= 0 || next >= plan.length) return;
+      const id = next++, { model, stream } = plan[id], ac = new AbortController(), t0 = Date.now();
+      acs[id] = ac; running++; pend.set(id, t0);
+      call({ ...cfg, model }, msgs, {
+        ...o, signal: ac.signal,
+        onText: stream ? t => {
+          if (over || (winner >= 0 && winner !== id)) return;
+          if (winner < 0) { winner = id; benchSilent(); clearTimeout(hedge); acs.forEach((a, i) => { if (i !== id) a.abort(); }); }
+          text = t; o.onText!(t);
+          // The stream started but then stopped: use what arrived.
+          clearTimeout(stall); stall = setTimeout(() => finish(() => resolve(text)), stallMs);
+        } : undefined
+      }).then(t => {
+        if (over || (winner >= 0 && winner !== id)) return;
+        if (winner < 0) { winner = id; benchSilent(); } if (chat && !stream) o.onText!(t);
+        finish(() => resolve(t));
+      }, e => {
+        running--; pend.delete(id);
+        if (over || (winner >= 0 && winner !== id)) return;
+        if (winner === id && text.trim()) return finish(() => resolve(text));
+        cool(model, e); lastErr = e;
+        log.push(`${model.replace('gemini-', '')}: ${e instanceof AIError ? e.detail || e.code : 'error'} (${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
+        if (e instanceof AIError && e.code === 'auth') return fail(e);
+        winner = -1;
+        if (next < plan.length) launch(); else if (!running) fail(lastErr);
       });
-    } catch (e) {
-      if ((why as string) === 'first') throw new AIError('network', 'stream-no-text');
-      if ((why as string) === 'total') throw new AIError('network', 'AIの返事が来ませんでした（時間切れ）。通信状態を確かめて、もう一度試してください');
-      throw e;
-    } finally {
-      clearTimeout(total); if (first) clearTimeout(first);
-      o.signal?.removeEventListener('abort', onOuter);
-    }
-  };
-  if (!o.onText) return attempt(o, 60000);
-  let shown = false;
-  try {
-    return await attempt({ ...o, onText: t => { shown = true; o.onText!(t); } }, 60000, 15000);
-  } catch (e) {
-    if (shown || (e instanceof AIError && (e.code === 'auth' || e.code === 'rate' || e.code === 'no_key')) || (e as Error).name === 'AbortError') throw e;
-    // Streaming didn't work here: ask once more without streaming.
-    const text = await attempt({ ...o, onText: undefined }, 60000);
-    o.onText(text);
-    return text;
-  }
+      if (next < plan.length) hedge = setTimeout(launch, nextAfter);
+    };
+    launch();
+  });
+}
+
+/** Ask one model once, for the check in the settings. */
+export async function probe(cfg: AIConfig, model: string, messages: Msg[], system: string, ms = 12000): Promise<{ ok: boolean; sec: number; note: string }> {
+  const ac = new AbortController(), t0 = Date.now(), t = setTimeout(() => ac.abort(), ms);
+  const sec = () => (Date.now() - t0) / 1000;
+  try { const r = await (cfg.provider === 'gemini' ? askGemini : askAnthropic)({ ...cfg, model }, messages, { system, maxTokens: 700, signal: ac.signal }); return { ok: true, sec: sec(), note: r.slice(0, 40) }; }
+  catch (e) { return { ok: false, sec: sec(), note: e instanceof AIError ? e.detail || e.message : '時間内に返事なし' }; }
+  finally { clearTimeout(t); }
 }
 
 /** Ask for JSON and parse the first object in the answer. */

@@ -1,0 +1,25 @@
+/** Sam's first line for each scene. Built in, so a conversation always starts at once, without waiting for the AI. */
+export const OPENINGS: Record<string, { t: string; ja: string; h: [string, string] }> = {
+  'フリートーク（なんでも話す）': { t: "Hey! Good to see you. How's your day going?", ja: 'やあ！会えてうれしいよ。今日はどんな感じ？', h: ["It's going well, thanks.", "I'm a little tired today."] },
+  '朝のあいさつ': { t: 'Good morning! Did you sleep well?', ja: 'おはよう！よく眠れた？', h: ['Yes, I slept well.', "Not really. I'm still sleepy."] },
+  '朝ごはん・夕ごはん': { t: "Dinner's ready! I made spaghetti. Do you like it?", ja: 'ごはんできたよ！スパゲッティを作ったんだ。好き？', h: ['Yes, I love it!', 'It looks delicious.'] },
+  'テレビを見ながら': { t: "Hey, the soccer game's on! Do you like soccer?", ja: 'ねえ、サッカーの試合やってるよ！サッカーは好き？', h: ['Yes, I like soccer.', 'Not really. I like movies.'] },
+  '家事のお願い': { t: 'Wow, look at all these dishes. Can you give me a hand?', ja: 'うわ、お皿がいっぱいだ。手伝ってくれる？', h: ['Sure, no problem.', "I'll wash the dishes."] },
+  'なにげない雑談': { t: 'I love lazy Sundays. What did you do yesterday?', ja: 'のんびりした日曜日っていいよね。昨日は何してた？', h: ['I stayed home.', 'I went shopping.'] },
+  '寝る前のひとこと': { t: "Hey, are you going to bed? It's getting late.", ja: 'もう寝るの？遅くなってきたね。', h: ["Yes, I'm sleepy.", 'Not yet. I want to read a book.'] },
+  '空港でチェックイン': { t: 'Hi there! Can I see your passport, please?', ja: 'こんにちは！パスポートを見せていただけますか？', h: ['Here you are.', "Sure. I'm flying to New York."] },
+  '入国審査': { t: "Hello. Passport, please. What's the purpose of your visit?", ja: 'こんにちは。パスポートをお願いします。訪問の目的は何ですか？', h: ['Sightseeing.', "I'm here on vacation."] },
+  'ホテルのチェックイン': { t: 'Good evening, and welcome! Do you have a reservation?', ja: 'こんばんは、ようこそ！ご予約はありますか？', h: ['Yes, my name is Ken Sato.', 'Yes, I have a reservation for two nights.'] },
+  'レストランで注文': { t: 'Hi, welcome in! How many people?', ja: 'いらっしゃいませ！何名様ですか？', h: ['Two, please.', 'Just me.'] },
+  'カフェで注文': { t: 'Hi there! What can I get for you today?', ja: 'いらっしゃいませ！今日は何にしますか？', h: ['Can I get a small coffee?', 'A latte, please.'] },
+  'お店で買い物': { t: 'Hi! Are you looking for anything special today?', ja: 'こんにちは！今日は何かお探しですか？', h: ["I'm looking for a T-shirt.", "I'm just looking, thanks."] },
+  'タクシーに乗る': { t: 'Hi, hop in! Where are you headed?', ja: 'どうぞ、乗って！どちらまで？', h: ['To the airport, please.', 'Can you take me to this hotel?'] },
+  '駅で切符を買う': { t: 'Hi there. Where would you like to go?', ja: 'こんにちは。どちらまで行かれますか？', h: ['Two tickets to Boston, please.', 'I want to go to Boston.'] },
+  '困ったとき（落とし物）': { t: 'Hi, how can I help you? Did you lose something?', ja: 'こんにちは、どうしましたか？何かなくされましたか？', h: ['Yes, I lost my bag.', "I can't find my bag."] },
+  '道を教えてもらう': { t: 'Hi! You look a little lost. Can I help you?', ja: 'こんにちは！道に迷っているみたいですね。お手伝いしましょうか？', h: ['Where is the station?', "Yes, please. I'm looking for the station."] },
+  '道を教えてあげる': { t: "Excuse me, I'm lost. How do I get to the station?", ja: 'すみません、道に迷ってしまって。駅へはどう行けばいいですか？', h: ['Go straight and turn right.', "It's over there."] },
+  'おすすめを教えてあげる': { t: "Hi! It's my first time in Japan. What food should I try?", ja: 'こんにちは！日本は初めてなんです。何を食べたらいいですか？', h: ['You should try ramen.', 'I recommend sushi.'] },
+  'あいさつ・自己紹介': { t: "Hi, I don't think we've met. I'm Sam. What's your name?", ja: 'こんにちは、はじめましてですよね。サムです。お名前は？', h: ["Hi, I'm Ken. Nice to meet you.", 'My name is Ken.'] },
+  '週末・趣味の話': { t: 'Morning! How was your weekend?', ja: 'おはよう！週末はどうだった？', h: ['It was great.', 'I just relaxed at home.'] },
+  '電話で予約する': { t: "Hello, Roma Kitchen, this is Sam. How can I help you?", ja: 'お電話ありがとうございます、ローマキッチンのサムです。ご用件は？', h: ["I'd like to book a table.", 'Can I make a reservation for tonight?'] }
+};

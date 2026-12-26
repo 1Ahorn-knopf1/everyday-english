@@ -256,3 +256,24 @@ body.focus main { padding-top: calc(10px + env(safe-area-inset-top)); min-height
 body.focus .chatf { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)) }
 .ttop { display: flex; align-items: center; gap: 10px; margin-bottom: 8px }
 .ttop .x { width: 44px; height: 44px; font-size: 28px; color: var(--mute) }
+
+/* Word courses */
+.courses { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.courses button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: start; border: 3px solid var(--edge); border-radius: 18px; padding: 12px; background: var(--card); box-shadow: 0 4px 0 var(--edge) }
+.courses button.cur { background: var(--soft) }
+.courses small { line-height: 1.4 }
+.courses .bar { width: 100%; flex: none; height: 8px; margin-top: auto }
+.ctag { border: 2px solid #141a3a; border-radius: 8px; padding: 0 8px; font-size: 13px; font-weight: 800; color: #141a3a }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.ctop { border: 3px solid var(--edge); border-radius: 18px; padding: 14px 16px; color: #141a3a; display: flex; flex-direction: column }
+.ctop b { font-size: 22px }
+.uh { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px }
+.uh > div { display: flex; flex-direction: column }
+.uh .btn { flex: none }
+.startcard .bar { flex: none; height: 10px }
+.unit details { border: 0; padding: 0; background: none }
+.wmean { font-size: 20px; font-weight: 800; margin: 0 0 10px }
+.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.pairs > div { display: grid; gap: 10px; grid-auto-rows: 1fr }
+.pairs .opt { min-height: 64px; width: 100% }
+.opt.sel { background: var(--sun); color: #141a3a }

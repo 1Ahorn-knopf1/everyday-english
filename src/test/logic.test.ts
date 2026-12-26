@@ -152,3 +152,66 @@ describe('question data', async () => {
     }
   });
 });
+
+describe('word courses', async () => {
+  const { COURSES } = await import('../data/vocab');
+  const { cloze, options, overlaps, plan, spelled } = await import('../lib/words');
+  const { OPENINGS } = await import('../data/openings');
+  const { SCENARIOS } = await import('../data/content');
+  const all = COURSES.flatMap(c => c.units.flatMap(u => u.words));
+  it('has complete entries and no word in two courses', () => {
+    for (const w of all) expect(!!(w.w && w.m && w.e), JSON.stringify(w)).toBe(true);
+    const ids = all.map(w => w.id);
+    expect(ids.filter((x, i) => ids.indexOf(x) !== i)).toEqual([]);
+  });
+  it('new courses use the exact word in the example', () => {
+    const bad = COURSES.filter(c => !['start', 'daily'].includes(c.id)).flatMap(c => c.units.flatMap(u => u.words)).filter(w => !cloze(w)).map(w => w.w);
+    expect(bad).toEqual([]);
+  });
+  it('gives four choices with exactly one right answer', () => {
+    for (const w of all) for (const en of [true, false]) {
+      const o = options(w, all, en);
+      expect(new Set(o).size, w.w).toBe(4);
+      expect(o.filter(x => all.some(y => (en ? y.w : y.m) === x && y.id !== w.id && overlaps(y, w)) && x !== (en ? w.w : w.m)), w.w).toEqual([]);
+    }
+  });
+  it('plans the number of questions asked for', () => {
+    const steps = plan(COURSES[1].units[0].words, all, 10);
+    expect(steps.filter(s => s.k !== 'intro' && s.k !== 'match').length).toBe(10);
+    expect(steps.filter(s => s.k === 'intro').length).toBe(5);
+  });
+  it('accepts a typed answer whatever the case', () => { expect(spelled(' Wake  Up ', 'wake up')).toBe(true); expect(spelled('can’t wait', "can't wait")).toBe(true); expect(spelled('weak up', 'wake up')).toBe(false); });
+  it('every scene has a built-in first line', () => { expect(SCENARIOS.map(s => s.n).filter(n => !OPENINGS[n])).toEqual([]); });
+});
+
+describe('asking the AI when a model is down', () => {
+  const run = async (reply: (model: string, stream: boolean) => Response | 'hang') => {
+    const { ask } = await import('../lib/ai');
+    const { vi } = await import('vitest');
+    const orig = globalThis.fetch; const used: string[] = [];
+    globalThis.fetch = ((u: string, init: { signal: AbortSignal }) => new Promise((res, rej) => {
+      const m = u.split('/models/')[1].split(':')[0]; used.push(m);
+      const r = reply(m, u.includes('stream'));
+      if (r === 'hang') init.signal.addEventListener('abort', () => rej(Object.assign(new Error('x'), { name: 'AbortError' }))); else res(r);
+    })) as unknown as typeof fetch;
+    vi.useFakeTimers();
+    let out = '', t = 0;
+    const p = ask({ provider: 'gemini', key: 'k', model: 'mine-' + Math.random() }, [{ role: 'user', content: 'a' }], { onText: () => {} }).then(x => { out = x; }, e => { out = 'ERR ' + e.message + e.detail; });
+    while (!out && t < 60) { await vi.advanceTimersByTimeAsync(1000); t++; }
+    await p; vi.useRealTimers(); globalThis.fetch = orig;
+    return { out, t, used };
+  };
+  const ok = (stream: boolean) => { const j = JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hi!' }] }, finishReason: 'STOP' }] }); return new Response(stream ? `data: ${j}\r\n\r\n` : j); };
+  it('moves on when a model accepts the request but never answers', async () => {
+    const r = await run((m, s) => m.startsWith('mine') ? 'hang' : ok(s));
+    expect(r.out).toBe('Hi!'); expect(r.t).toBeLessThanOrEqual(6);
+  });
+  it('moves on at once after 503', async () => {
+    const r = await run((m, s) => m.startsWith('mine') ? new Response('{}', { status: 503 }) : ok(s));
+    expect(r.out).toBe('Hi!'); expect(r.t).toBeLessThanOrEqual(1);
+  });
+  it('gives up with a reason when nothing answers', async () => {
+    const r = await run(() => 'hang');
+    expect(r.out).toMatch(/^ERR .*混み合って/); expect(r.t).toBeLessThanOrEqual(26);
+  });
+});
